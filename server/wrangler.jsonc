@@ -1,0 +1,49 @@
+﻿{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "newyears-api",
+  "main": "src/index.ts",
+  "account_id": "602e6ab3f6be2774e65088dae3d0d77a",
+  "compatibility_date": "2025-11-01",
+  "observability": {
+    "enabled": true
+  },
+  // D1：本地开发会写入 .wrangler/state；上线前用 `wrangler d1 create newyears-db`
+  // 并把返回的 database_id 填到下面
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "newyears-db",
+      "database_id": "eb73e9f9-fcc8-4a87-ae06-507dba4615db",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Durable Objects：每个聊天会话一个房间（聊天室与许愿墙解耦）
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CHAT_ROOM",
+        "class_name": "ChatRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ChatRoom"]
+    }
+  ],
+  "vars": {
+    "APP_ENV": "production"
+  },
+  // 前端静态资源：与 API 同域部署，Cookie 无需跨域
+  // 只有 /api/* 先经过 Worker，静态资源由边缘直接返回，避免首屏每张图都吃一次冷启动
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "dev": {
+    "port": 8787
+  }
+}

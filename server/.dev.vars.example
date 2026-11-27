@@ -1,0 +1,4 @@
+# 复制为 .dev.vars 后填写本地开发用的密钥（该文件已被 .gitignore 忽略）
+# 生成随机值：node -e "console.log(crypto.randomUUID())"
+JWT_SECRET=replace-with-a-random-secret
+TURNSTILE_SECRET_KEY=replace-with-your-turnstile-secret

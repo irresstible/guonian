@@ -1,0 +1,240 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+// ElMessage：轻提示；ElMessageBox：删除前二次确认
+import { ElMessage, ElMessageBox } from 'element-plus'
+// UploadFile：el-upload 回调参数类型
+import type { UploadFile } from 'element-plus'
+// 登录状态：控制上传/编辑/删除是否可用
+import { useUserStore } from '@/stores/user'
+// 相册数据
+import { useAlbumStore } from '@/stores/album'
+// 图片压缩：压缩成 Blob 后上传服务端
+import { compressImageToBlob } from '@/utils/image'
+// 接口错误：展示服务端返回的具体原因
+import { ApiRequestError } from '@/api/http'
+import type { AlbumPhoto } from '@/types'
+// 公共页面外框与标题；照片网格与灯箱和用户中心共用
+import PageShell from '@/components/PageShell.vue'
+import PhotoGrid from '@/components/PhotoGrid.vue'
+import PhotoLightbox from '@/components/PhotoLightbox.vue'
+
+const user = useUserStore()
+const album = useAlbumStore()
+
+// 进入页面拉取服务端照片（游客也可浏览），登录后顺带迁移旧版本地照片
+onMounted(async () => {
+  try {
+    await album.load()
+  } catch {
+    ElMessage.error('照片加载失败，请稍后重试')
+  }
+
+  const result = await album.migrateLegacy().catch(() => null)
+  if (result?.migrated) {
+    ElMessage.success(`已迁移 ${result.migrated} 张本地照片到云端`)
+  } else if (result?.failed) {
+    ElMessage.warning(`有 ${result.failed} 张本地照片迁移失败，下次进入会重试`)
+  }
+})
+
+// 灯箱预览：当前打开的照片
+const lightboxVisible = ref(false)
+const lightboxId = ref<number | null>(null)
+
+// 编辑描述弹窗
+const editVisible = ref(false)
+const editingId = ref<number | null>(null)
+const editingDescription = ref('')
+
+// 打开灯箱
+const openLightbox = (photo: AlbumPhoto) => {
+  lightboxId.value = photo.id
+  lightboxVisible.value = true
+}
+
+// 选择图片后：校验类型和大小 → 压缩 → 存入 store
+const handleFileChange = async (uploadFile: UploadFile) => {
+  const raw = uploadFile.raw
+  if (!raw) return
+  if (!raw.type.startsWith('image/')) {
+    ElMessage.warning('只能上传图片文件')
+    return
+  }
+  // 原图限制 15MB，压缩后通常只有几百 KB
+  if (raw.size > 15 * 1024 * 1024) {
+    ElMessage.warning('图片大小不能超过 15MB')
+    return
+  }
+  try {
+    // 压缩为 JPEG Blob（最长边 1600px），直接上传服务端
+    const blob = await compressImageToBlob(raw, { maxEdge: 1600, quality: 0.82 })
+    if (blob.size > 5 * 1024 * 1024) {
+      ElMessage.warning('图片压缩后仍然过大，请换一张')
+      return
+    }
+    // 默认用文件名（去掉扩展名）作为描述；上传者由服务端记录
+    await album.addPhoto(blob, raw.name.replace(/\.[^.]+$/, ''), 'photo.jpg')
+    ElMessage.success('上传成功')
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '照片上传失败，请稍后重试')
+  }
+}
+
+// 从灯箱打开编辑：先收起预览，避免弹窗叠在一起
+const openEdit = (photo: AlbumPhoto) => {
+  if (!album.canManagePhoto(photo)) {
+    ElMessage.warning('只能编辑自己上传的照片')
+    return
+  }
+  lightboxVisible.value = false
+  editingId.value = photo.id
+  editingDescription.value = photo.description
+  editVisible.value = true
+}
+
+// 保存描述
+const saveDescription = async () => {
+  if (editingId.value === null) return
+  try {
+    await album.updateDescription(editingId.value, editingDescription.value.trim())
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '保存失败，请稍后重试')
+    return
+  }
+  editVisible.value = false
+  ElMessage.success('描述已更新')
+}
+
+// 删除前确认，确认后从 store 移除；灯箱会根据剩余数量自动调整
+const removePhoto = async (photo: AlbumPhoto) => {
+  if (!album.canManagePhoto(photo)) {
+    ElMessage.warning('只能删除自己上传的照片')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定删除「${photo.description || '这张照片'}」吗？删除后不可恢复`,
+      '提示',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    // 取消删除
+    return
+  }
+  try {
+    await album.removePhoto(photo.id)
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '删除失败，请稍后重试')
+    return
+  }
+  ElMessage.success('已删除')
+}
+
+// 下载照片：先把地址转成 Blob，再触发浏览器下载，DataURL 和网络图片都适用
+const downloadPhoto = async (photo: AlbumPhoto) => {
+  // 用描述当文件名，替换掉系统不允许的字符
+  const name = (photo.description || '新年照片').replace(/[\\/:*?"<>|]/g, '-')
+  try {
+    const blob = await (await fetch(photo.url)).blob()
+    const ext = blob.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png'
+    const href = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = href
+    link.download = `${name}.${ext}`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(href)
+    ElMessage.success('已开始下载')
+  } catch {
+    ElMessage.error('下载失败，请稍后重试')
+  }
+}
+</script>
+
+<template>
+  <PageShell variant="gradient" title="新年相册" subtitle="记录年味瞬间，点击照片可放大查看">
+    <!-- 标题栏右侧：照片总数 -->
+    <template #actions>
+      <span class="text-sm text-ink-500">共 {{ album.photos.length }} 张</span>
+    </template>
+
+    <!-- 相册公开浏览：未登录也能查看照片，上传/编辑/删除需登录 -->
+    <PhotoGrid
+      class="mt-8"
+      :photos="album.photos"
+      @open="openLightbox"
+      @edit="openEdit"
+      @remove="removePhoto"
+      @download="downloadPhoto"
+    >
+      <template #prepend>
+        <!-- 已登录：上传入口；未登录：引导登录 -->
+        <el-upload
+          v-if="user.isLoggedIn"
+          action="#"
+          :auto-upload="false"
+          :show-file-list="false"
+          multiple
+          accept="image/*"
+          class="block w-full"
+          :on-change="handleFileChange"
+        >
+          <button
+            type="button"
+            class="flex aspect-square w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gold-200 bg-gold-50/70 text-gold-600 transition hover:border-gold-400 hover:bg-gold-50"
+          >
+            <el-icon :size="28"><Upload /></el-icon>
+            <span class="text-sm">上传照片</span>
+          </button>
+        </el-upload>
+        <RouterLink
+          v-else
+          to="/login"
+          class="flex aspect-square w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gold-200 bg-gold-50/70 text-gold-600 transition hover:border-gold-400 hover:bg-gold-50"
+        >
+          <el-icon :size="28"><Upload /></el-icon>
+          <span class="text-sm">登录后上传</span>
+        </RouterLink>
+      </template>
+    </PhotoGrid>
+
+    <p v-if="!album.photos.length" class="mt-6 text-center text-sm text-ink-500">
+      {{
+        user.isLoggedIn
+          ? '还没有照片，点击「上传照片」添加第一张'
+          : '还没有照片，登录后可以上传第一张'
+      }}
+    </p>
+
+    <!-- 大图预览 -->
+    <PhotoLightbox
+      v-model="lightboxVisible"
+      :photos="album.photos"
+      :initial-id="lightboxId"
+      @edit="openEdit"
+      @remove="removePhoto"
+      @download="downloadPhoto"
+    />
+
+    <!-- 编辑描述弹窗 -->
+    <el-dialog v-model="editVisible" title="编辑描述" width="420px">
+      <el-input
+        v-model="editingDescription"
+        type="textarea"
+        :rows="3"
+        maxlength="60"
+        show-word-limit
+        placeholder="给这张照片写点描述…"
+      />
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveDescription">保存</el-button>
+      </template>
+    </el-dialog>
+  </PageShell>
+</template>
