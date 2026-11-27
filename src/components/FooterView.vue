@@ -4,7 +4,7 @@ const year = new Date().getFullYear()
 /** 快捷导航 */
 const navLinks = [
   { label: '首页', to: '/' },
-  { label: '祝福许愿墙', to: '/wish' },
+  { label: '祝福墙', to: '/wish' },
   { label: '聊天室', to: '/chat' },
   { label: '新年相册', to: '/album' },
   { label: '用户中心', to: '/user' },
@@ -18,8 +18,7 @@ const navLinks = [
       <div>
         <p class="text-base font-semibold text-ink-800">一起过新年</p>
         <p class="mt-2 max-w-xs text-sm leading-6 text-ink-500">
-          美好的过去，更好的未来。<br />
-          写下祝福、许下心愿，把新年的每一刻都留下来。
+          写下祝福，许下心愿，把新年的温暖留在这里。
         </p>
       </div>
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // reactive：把普通对象变成响应式对象（深层），这里用来存整个表单的数据
 // ref：包装单个值，返回带 .value 的响应式引用；这里用来存表单实例和 loading 状态
-import { reactive, ref } from 'vue'
+// onBeforeUnmount：页面离开时清掉短信验证码倒计时
+import { onBeforeUnmount, reactive, ref } from 'vue'
 
 // ElMessage：Element Plus 的轻提示组件，用于弹出「注册成功」这类消息
 // 从 element-plus 具名导入即可，不需要在模板里写标签
@@ -18,12 +19,11 @@ import type { FormInstance, FormRules } from 'element-plus'
 // 这里拿到的是一个字符串，所以模板里要绑在 style 的 backgroundImage 上，
 // 而不是当作组件使用
 import registerBg from '@/assets/img/register.jpg'
-// 图形验证码组件：内部用 Canvas 绘制，通过 v-model:code 把当前答案传给父组件
-import ImageCaptcha from '@/components/ImageCaptcha.vue'
 // 认证页统一布局：背景图 + 半透明卡片
 import AuthLayout from '@/components/AuthLayout.vue'
-// 注册接口：服务端创建账号并直接建立会话
+// 注册接口：服务端先校验短信验证码，再创建账号并直接建立会话
 import { useUserStore } from '@/stores/user'
+import { sendRegisterCode } from '@/api/auth'
 import { ApiRequestError } from '@/api/http'
 
 // 表单数据的类型：字段与模板里 el-form-item 的 prop 一一对应
@@ -33,7 +33,7 @@ interface RegisterForm {
   nickname: string
   password: string
   confirmPassword: string
-  captcha: string
+  smsCode: string
   agree: boolean
 }
 
@@ -45,10 +45,9 @@ const router = useRouter()
 const user = useUserStore()
 // 提交中状态：用于按钮 loading，防止用户连点重复提交
 const submitting = ref(false)
-// 验证码组件实例：校验失败或注册成功后调用 refresh() 换一张
-const captchaRef = ref<InstanceType<typeof ImageCaptcha>>()
-// 当前验证码答案：由子组件 update:code 事件写入，用于和用户输入比对
-const captchaCode = ref('')
+// 重新获取验证码的倒计时秒数
+const countdown = ref(0)
+let countdownTimer: number | undefined
 
 // 表单数据源：必须用 reactive 包裹，v-model 才能双向同步
 // 初始值要写全，否则字段是 undefined，会出现“非受控”警告或校验异常
@@ -57,7 +56,7 @@ const form = reactive<RegisterForm>({
   nickname: '',
   password: '',
   confirmPassword: '',
-  captcha: '',
+  smsCode: '',
   agree: false,
 })
 
@@ -95,19 +94,10 @@ const rules: FormRules<RegisterForm> = {
       trigger: 'blur',
     },
   ],
-  // 验证码：必填 + 与画布上的答案比对（忽略大小写，避免用户被大小写坑）
-  captcha: [
-    { required: true, message: '请输入验证码', trigger: 'blur' },
-    {
-      validator: (_rule, value, callback) => {
-        if (value.trim().toUpperCase() !== captchaCode.value.toUpperCase()) {
-          callback(new Error('验证码不正确'))
-          return
-        }
-        callback()
-      },
-      trigger: 'blur',
-    },
+  // 短信验证码：6 位数字，由服务端下发并一次性校验
+  smsCode: [
+    { required: true, message: '请输入短信验证码', trigger: 'blur' },
+    { pattern: /^\d{6}$/, message: '验证码为 6 位数字', trigger: 'blur' },
   ],
   agree: [
     {
@@ -124,6 +114,46 @@ const rules: FormRules<RegisterForm> = {
   ],
 }
 
+// 倒计时：重新获取验证码的冷却时间
+const startCountdown = (seconds: number) => {
+  if (countdownTimer) window.clearInterval(countdownTimer)
+  countdown.value = seconds
+  countdownTimer = window.setInterval(() => {
+    countdown.value -= 1
+    if (countdown.value <= 0) {
+      window.clearInterval(countdownTimer)
+      countdownTimer = undefined
+    }
+  }, 1000)
+}
+
+// 发送验证码：服务端校验手机号是否已被注册，再生成 6 位验证码（演示环境同时返回验证码）
+const sendSmsCode = async () => {
+  if (countdown.value > 0 || !formRef.value) return
+  const valid = await formRef.value.validateField('account').catch(() => false)
+  if (!valid) return
+
+  try {
+    await sendRegisterCode(form.account)
+    ElMessage.success('验证码已发送，请注意查收')
+    startCountdown(60)
+  } catch (error) {
+    if (error instanceof ApiRequestError) {
+      const retry = (error.details as { retryAfterSeconds?: number } | undefined)
+        ?.retryAfterSeconds
+      ElMessage.warning(error.message)
+      if (retry) startCountdown(Math.max(1, Math.ceil(retry)))
+      return
+    }
+    ElMessage.error('验证码发送失败，请稍后重试')
+  }
+}
+
+// 组件卸载时清掉倒计时
+onBeforeUnmount(() => {
+  if (countdownTimer) window.clearInterval(countdownTimer)
+})
+
 // 提交处理：校验 → 置 loading → 调接口
 const handleSubmit = async () => {
   // 组件未挂载完成时实例为空，直接返回
@@ -131,12 +161,7 @@ const handleSubmit = async () => {
 
   // validate() 校验失败会 reject，catch 成 false 可避免控制台报未捕获的 Promise 错误
   const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) {
-    // 校验不通过时换一张验证码并清空输入，防止答案被反复试
-    captchaRef.value?.refresh()
-    form.captcha = ''
-    return
-  }
+  if (!valid) return
 
   submitting.value = true
   try {
@@ -144,13 +169,11 @@ const handleSubmit = async () => {
       account: form.account,
       nickname: form.nickname.trim(),
       password: form.password,
+      code: form.smsCode,
     })
     ElMessage.success('注册成功，已自动登录')
     router.push('/')
   } catch (error) {
-    // 失败时换一张验证码，避免答案被反复尝试
-    captchaRef.value?.refresh()
-    form.captcha = ''
     if (error instanceof ApiRequestError && error.code === 'ACCOUNT_EXISTS') {
       ElMessage.warning('该手机号已注册，请直接登录')
       return
@@ -222,17 +245,23 @@ const handleSubmit = async () => {
         />
       </el-form-item>
 
-      <!-- 验证码：左侧输入框 + 右侧 Canvas 图片，点击图片可换一张 -->
-      <el-form-item label="验证码" prop="captcha" class="mb-4!">
+      <!-- 短信验证码：左侧输入框 + 右侧获取按钮（模拟手机验证码下发） -->
+      <el-form-item label="验证码" prop="smsCode" class="mb-4!">
         <div class="flex w-full items-center gap-2">
           <el-input
-            v-model="form.captcha"
-            placeholder="请输入右侧字符"
-            maxlength="4"
+            v-model="form.smsCode"
+            placeholder="请填写短信验证码"
+            maxlength="6"
             class="[&_.el-input__wrapper]:min-w-0 [&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
           />
-          <!-- v-model:code 把组件生成的答案同步到 captchaCode -->
-          <ImageCaptcha ref="captchaRef" v-model:code="captchaCode" />
+          <button
+            type="button"
+            class="shrink-0 cursor-pointer text-sm text-[#576b95] disabled:cursor-not-allowed disabled:text-gray-400"
+            :disabled="countdown > 0"
+            @click="sendSmsCode"
+          >
+            {{ countdown > 0 ? `${countdown}s 后重发` : '获取验证码' }}
+          </button>
         </div>
       </el-form-item>
 

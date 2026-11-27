@@ -15,7 +15,7 @@ export const routes: RouteRecordRaw[] = [
     path: '/wish',
     name: 'wish',
     component: () => import('@/views/BrachahView.vue'),
-    meta: { title: '祝福许愿墙' },
+    meta: { title: '祝福墙' },
   },
   {
     path: '/chat',

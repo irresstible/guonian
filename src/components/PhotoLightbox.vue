@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { AlbumPhoto } from '@/types'
 // 照片权限统一由相册 store 判断：游客与照片非本人只保留下载
 import { useAlbumStore } from '@/stores/album'
@@ -62,6 +62,21 @@ const prev = () => {
 const next = () => {
   if (index.value < props.photos.length - 1) index.value += 1
 }
+
+// 全局键盘：预览打开时左右方向键切换，不依赖焦点位置
+const handleKeydown = (event: KeyboardEvent) => {
+  if (!props.modelValue) return
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    prev()
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    next()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handleKeydown))
+onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 </script>
 
 <template>
@@ -73,13 +88,7 @@ const next = () => {
     :show-close="false"
     class="photo-lightbox"
   >
-    <div
-      v-if="current"
-      class="outline-none"
-      tabindex="0"
-      @keydown.left.prevent="prev"
-      @keydown.right.prevent="next"
-    >
+    <div v-if="current" class="outline-none" tabindex="0">
       <!-- 顶部信息：描述、日期与页码 -->
       <div class="mb-3 flex items-start justify-between gap-4">
         <div class="min-w-0">
@@ -125,6 +134,26 @@ const next = () => {
           @click="next"
         >
           ›
+        </button>
+      </div>
+
+      <!-- 缩略图条：快速跳转，当前张高亮 -->
+      <div class="mt-3 flex gap-2 overflow-x-auto pb-1">
+        <button
+          v-for="(photo, i) in photos"
+          :key="photo.id"
+          type="button"
+          class="h-14 w-14 shrink-0 cursor-pointer overflow-hidden rounded-lg ring-2 transition"
+          :class="i === index ? 'ring-brand-500' : 'opacity-70 ring-transparent hover:opacity-100'"
+          :aria-label="`查看第 ${i + 1} 张`"
+          @click="index = i"
+        >
+          <img
+            :src="photo.url"
+            :alt="photo.description || '相册缩略图'"
+            loading="lazy"
+            class="h-full w-full object-cover"
+          />
         </button>
       </div>
 

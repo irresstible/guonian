@@ -9,7 +9,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 // 接口错误类型：用于区分账号锁定、密码错误等情况
 import { ApiRequestError } from '@/api/http'
-// 图形验证码组件：通过 v-model:code 把当前答案传给父组件
+// 图形验证码组件：只展示后端生成的图片，通过 v-model:id 同步 captchaId
 import ImageCaptcha from '@/components/ImageCaptcha.vue'
 
 interface LoginForm {
@@ -29,8 +29,8 @@ const formRef = ref<FormInstance>()
 const submitting = ref(false)
 // 验证码组件实例：校验失败或登录成功后调用 refresh() 换一张
 const captchaRef = ref<InstanceType<typeof ImageCaptcha>>()
-// 当前图形验证码答案：由子组件 update:code 事件写入
-const captchaCode = ref('')
+// 当前图形验证码 id：由子组件 update:id 事件写入，提交时随用户输入一起回传
+const captchaId = ref('')
 
 const form = reactive<LoginForm>({
   account: '',
@@ -40,25 +40,17 @@ const form = reactive<LoginForm>({
 
 const rules: FormRules<LoginForm> = {
   account: [
-    { required: true, message: '请填写账户名', trigger: 'blur' },
-    { min: 3, max: 20, message: '账户名长度为 3-20 位', trigger: 'blur' },
+    { required: true, message: '请输入手机号或账号', trigger: 'blur' },
+    { min: 3, max: 20, message: '账号长度为 3-20 位', trigger: 'blur' },
   ],
   password: [
-    { required: true, message: '请填写密码', trigger: 'blur' },
+    { required: true, message: '请输入密码', trigger: 'blur' },
     { min: 6, max: 20, message: '密码长度为 6-20 位', trigger: 'blur' },
   ],
+  // 验证码只做格式校验，答案由后端校验（前端不接触答案）
   captcha: [
     { required: true, message: '请填写验证码', trigger: 'blur' },
-    {
-      validator: (_rule, value, callback) => {
-        if (value.trim().toUpperCase() !== captchaCode.value.toUpperCase()) {
-          callback(new Error('验证码不正确'))
-          return
-        }
-        callback()
-      },
-      trigger: 'blur',
-    },
+    { len: 4, message: '验证码为 4 位字符', trigger: 'blur' },
   ],
 }
 
@@ -101,7 +93,10 @@ const handleSubmit = async () => {
 
   submitting.value = true
   try {
-    await user.login(form.account.trim(), form.password)
+    await user.login(form.account.trim(), form.password, {
+      captchaId: captchaId.value,
+      captchaInput: form.captcha.trim(),
+    })
     ElMessage.success('登录成功')
     emit('success')
   } catch (error) {
@@ -114,7 +109,7 @@ const handleSubmit = async () => {
 </script>
 
 <template>
-  <h1 class="text-center text-2xl font-medium text-gray-900">账号密码登录</h1>
+  <h1 class="text-center text-2xl font-medium text-gray-900">登录</h1>
 
   <el-form
     ref="formRef"
@@ -129,7 +124,7 @@ const handleSubmit = async () => {
     <el-form-item label="账号" prop="account" class="mb-4!">
       <el-input
         v-model="form.account"
-        placeholder="请填写账户名"
+        placeholder="请输入手机号或账号"
         class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
       />
     </el-form-item>
@@ -153,12 +148,10 @@ const handleSubmit = async () => {
           maxlength="4"
           class="[&_.el-input__wrapper]:min-w-0 [&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
         />
-        <!-- v-model:code 把组件生成的答案同步到 captchaCode -->
-        <ImageCaptcha ref="captchaRef" v-model:code="captchaCode" />
+        <!-- v-model:id 同步后端下发的 captchaId，答案由后端校验 -->
+        <ImageCaptcha ref="captchaRef" v-model:id="captchaId" />
       </div>
     </el-form-item>
-
-    <p class="mt-3 text-[13px] font-medium text-gray-800">上述账号仅用于登录验证</p>
 
     <!-- 底部：居中按钮 -->
     <div class="mt-16 flex justify-center">
@@ -171,7 +164,7 @@ const handleSubmit = async () => {
         :loading="submitting"
         @click="handleSubmit"
       >
-        同意并登录
+        登录
       </el-button>
     </div>
   </el-form>

@@ -82,7 +82,8 @@ async function parseResponse<T>(response: Response): Promise<T> {
 // 并发 401 时只发一次刷新请求，其余请求共用结果
 let refreshing: Promise<boolean> | null = null
 
-function refreshSession(): Promise<boolean> {
+// 供 XHR 上传等非 fetch 请求在 401 后手动续期
+export function refreshSession(): Promise<boolean> {
   if (!refreshing) {
     refreshing = (async () => {
       try {

@@ -12,7 +12,12 @@ interface FriendRow {
   id: number
   account: string
   name: string
-  last_read_message_id: number
+  unread: number
+  last_id: number | null
+  last_sender_id: number | null
+  last_receiver_id: number | null
+  last_content: string | null
+  last_created_at: string | null
 }
 
 interface MessageRow {
@@ -33,49 +38,50 @@ interface RequestRow {
   created_at: string
 }
 
-// 好友列表：附带每个会话的未读数与最后一条消息，供会话列表直接渲染
+// 好友列表：一次查询取出未读数与最后一条消息，避免逐个好友查询造成 N+1
 chat.get('/friends', requireAuth, async (c) => {
   const { id: userId } = c.get('user')
 
   const { results } = await c.env.DB.prepare(
     `SELECT f.friend_id AS id, u.account,
             COALESCE(p.nickname, u.account) AS name,
-            COALESCE(r.last_read_message_id, 0) AS last_read_message_id
+            (SELECT COUNT(*) FROM messages x
+             WHERE x.sender_id = f.friend_id AND x.receiver_id = f.user_id
+               AND x.id > COALESCE(r.last_read_message_id, 0)) AS unread,
+            m.id AS last_id, m.sender_id AS last_sender_id, m.receiver_id AS last_receiver_id,
+            m.content AS last_content, m.created_at AS last_created_at
      FROM friendships f
      JOIN users u ON u.id = f.friend_id
      LEFT JOIN profiles p ON p.user_id = f.friend_id
      LEFT JOIN conversation_reads r ON r.user_id = f.user_id AND r.peer_id = f.friend_id
+     LEFT JOIN messages m ON m.id = (
+       SELECT m2.id FROM messages m2
+       WHERE (m2.sender_id = f.user_id AND m2.receiver_id = f.friend_id)
+          OR (m2.sender_id = f.friend_id AND m2.receiver_id = f.user_id)
+       ORDER BY m2.id DESC LIMIT 1
+     )
      WHERE f.user_id = ?
      ORDER BY f.created_at ASC`,
   )
     .bind(userId)
     .all<FriendRow>()
 
-  const friends = []
-  for (const row of results) {
-    const last = await c.env.DB.prepare(
-      `SELECT id, sender_id, receiver_id, content, created_at
-       FROM messages
-       WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
-       ORDER BY id DESC LIMIT 1`,
-    )
-      .bind(userId, row.id, row.id, userId)
-      .first<MessageRow>()
-
-    const unread = await c.env.DB.prepare(
-      'SELECT COUNT(*) AS count FROM messages WHERE sender_id = ? AND receiver_id = ? AND id > ?',
-    )
-      .bind(row.id, userId, row.last_read_message_id)
-      .first<{ count: number }>()
-
-    friends.push({
-      id: row.id,
-      account: row.account,
-      name: row.name,
-      unread: unread?.count ?? 0,
-      lastMessage: last ? toMessageDto(last) : null,
-    })
-  }
+  const friends = results.map((row) => ({
+    id: row.id,
+    account: row.account,
+    name: row.name,
+    unread: row.unread ?? 0,
+    lastMessage:
+      row.last_id === null
+        ? null
+        : {
+            id: row.last_id,
+            senderId: row.last_sender_id ?? 0,
+            receiverId: row.last_receiver_id ?? 0,
+            content: row.last_content ?? '',
+            createdAt: row.last_created_at ?? '',
+          },
+  }))
 
   return c.json({ ok: true, friends })
 })
@@ -116,7 +122,7 @@ chat.delete('/friends/:friendId', requireAuth, async (c) => {
   return c.json({ ok: true })
 })
 
-// 会话消息：按时间正序返回最近 200 条
+// 会话消息：默认返回最近 200 条；带 since 时只返回该 id 之后的新消息（增量轮询）
 chat.get('/friends/:friendId/messages', requireAuth, async (c) => {
   const { id: userId } = c.get('user')
   const friendId = parseId(c.req.param('friendId'))
@@ -125,16 +131,32 @@ chat.get('/friends/:friendId/messages', requireAuth, async (c) => {
     throw new ApiError(403, 'NOT_FRIENDS', '对方不是你的好友')
   }
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT id, sender_id, receiver_id, content, created_at FROM (
-       SELECT id, sender_id, receiver_id, content, created_at
-       FROM messages
-       WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
-       ORDER BY id DESC LIMIT 200
-     ) ORDER BY id ASC`,
-  )
-    .bind(userId, friendId, friendId, userId)
-    .all<MessageRow>()
+  const sinceParam = Number(c.req.query('since'))
+  const since =
+    Number.isInteger(sinceParam) && sinceParam >= 0 ? sinceParam : null
+
+  const { results } =
+    since === null
+      ? await c.env.DB.prepare(
+          `SELECT id, sender_id, receiver_id, content, created_at FROM (
+             SELECT id, sender_id, receiver_id, content, created_at
+             FROM messages
+             WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+             ORDER BY id DESC LIMIT 200
+           ) ORDER BY id ASC`,
+        )
+          .bind(userId, friendId, friendId, userId)
+          .all<MessageRow>()
+      : await c.env.DB.prepare(
+          `SELECT id, sender_id, receiver_id, content, created_at
+           FROM messages
+           WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
+             AND id > ?
+           ORDER BY id ASC
+           LIMIT 200`,
+        )
+          .bind(userId, friendId, friendId, userId, since)
+          .all<MessageRow>()
 
   return c.json({ ok: true, messages: results.map(toMessageDto) })
 })

@@ -38,8 +38,11 @@ export const deleteFriend = (friendId: number): Promise<{ ok: true }> =>
 
 export const fetchMessages = (
   friendId: number,
+  since?: number,
 ): Promise<{ ok: true; messages: MessageDto[] }> =>
-  apiRequest<{ ok: true; messages: MessageDto[] }>(`/friends/${friendId}/messages`)
+  apiRequest<{ ok: true; messages: MessageDto[] }>(
+    `/friends/${friendId}/messages${since && since > 0 ? `?since=${since}` : ''}`,
+  )
 
 export const sendChatMessage = (
   friendId: number,

@@ -26,8 +26,39 @@ export interface WishDto {
   replies: WishReplyDto[]
 }
 
-export const fetchWishes = (): Promise<{ ok: true; wishes: WishDto[] }> =>
-  apiRequest<{ ok: true; wishes: WishDto[] }>('/wishes?limit=100')
+export interface WishPage {
+  ok: true
+  wishes: WishDto[]
+  hasMore?: boolean
+}
+
+export type WishSort = 'latest' | 'hot'
+
+// 我发出的回复：用户中心「我的回复」使用
+export interface MyReplyDto {
+  id: number
+  wishId: number
+  content: string
+  createdAt: string
+  wishContent: string
+  wishOwnerId: number | null
+}
+
+export const fetchWishes = (
+  options: { limit?: number; offset?: number; sort?: WishSort } = {},
+): Promise<WishPage> => {
+  const params = new URLSearchParams()
+  params.set('limit', String(options.limit ?? 100))
+  if (options.offset) params.set('offset', String(options.offset))
+  if (options.sort) params.set('sort', options.sort)
+  return apiRequest<WishPage>(`/wishes?${params.toString()}`)
+}
+
+export const fetchMyWishes = (): Promise<{ ok: true; wishes: WishDto[] }> =>
+  apiRequest<{ ok: true; wishes: WishDto[] }>('/wishes/mine')
+
+export const fetchMyReplies = (): Promise<{ ok: true; replies: MyReplyDto[] }> =>
+  apiRequest<{ ok: true; replies: MyReplyDto[] }>('/wishes/replies/mine')
 
 export const createWish = (content: string): Promise<{ ok: true; wish: WishDto }> =>
   apiRequest<{ ok: true; wish: WishDto }>('/wishes', { method: 'POST', body: { content } })

@@ -141,7 +141,18 @@ const scrollToBottom = async () => {
   if (el) el.scrollTop = el.scrollHeight
 }
 
-// 进入页面：桌面端直接显示会话并标记已读；打开期间每 5 秒刷新一次
+// 定时同步：页面隐藏时暂停，回到前台立即补一次
+const syncNow = () => {
+  if (document.hidden) return
+  chat.refresh().catch(() => undefined)
+  loadRequests()
+}
+
+const handleVisibility = () => {
+  if (!document.hidden) syncNow()
+}
+
+// 进入页面：桌面端直接显示会话并标记已读；打开期间每 10 秒增量同步一次
 onMounted(async () => {
   const isDesktop = window.matchMedia('(min-width: 768px)').matches
   showChat.value = isDesktop
@@ -150,14 +161,14 @@ onMounted(async () => {
   if (isDesktop && chat.activeFriendId) await chat.selectFriend(chat.activeFriendId)
   await loadRequests()
   scrollToBottom()
-  syncTimer = window.setInterval(() => {
-    chat.refresh().catch(() => undefined)
-  }, 5000)
+  syncTimer = window.setInterval(syncNow, 10000)
+  document.addEventListener('visibilitychange', handleVisibility)
 })
 
 // 离开页面停止轮询
 onUnmounted(() => {
   if (syncTimer) window.clearInterval(syncTimer)
+  document.removeEventListener('visibilitychange', handleVisibility)
 })
 
 // 切换好友、收到新消息后都滚到底部
@@ -359,7 +370,7 @@ const rejectRequest = async (request: FriendRequestDto) => {
             </li>
 
             <li v-if="!filteredFriends.length" class="px-4 py-10 text-center text-xs text-ink-400">
-              {{ friendKeyword ? '没有匹配的好友' : '还没有好友，点击右上角添加' }}
+              {{ friendKeyword ? '没有匹配的好友' : '还没有好友，点右上角添加' }}
             </li>
           </ul>
         </aside>
@@ -381,7 +392,7 @@ const rejectRequest = async (request: FriendRequestDto) => {
                 {{ chat.activeFriend?.name ?? '选择一个好友' }}
               </p>
               <p class="text-[11px] text-ink-400">
-                {{ chat.activeFriend ? '消息保存在云端' : '从左侧选择会话开始聊天' }}
+                {{ chat.activeFriend ? '消息实时同步' : '选择一个好友开始聊天' }}
               </p>
             </div>
 
@@ -471,7 +482,7 @@ const rejectRequest = async (request: FriendRequestDto) => {
         maxlength="11"
         @keyup.enter="confirmAddFriend"
       />
-      <p class="mt-2 text-xs text-ink-400">只能添加已注册的账号，发送后需要对方同意才能成为好友</p>
+      <p class="mt-2 text-xs text-ink-400">只能添加已注册的账号，对方同意后即可开始聊天</p>
       <template #footer>
         <el-button @click="addFriendVisible = false">取消</el-button>
         <el-button type="primary" @click="confirmAddFriend">发送申请</el-button>

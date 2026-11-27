@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { acceptHMRUpdate, defineStore } from 'pinia'
-import { deletePhoto, editPhotoDescription, fetchPhotos, uploadPhoto } from '@/api/album'
+import { deletePhoto, editPhotoDescription, fetchPhotos, uploadPhotoWithProgress } from '@/api/album'
 import { hasLegacyAlbum, migrateLegacyAlbum } from '@/api/albumMigration'
 import type { MigrationResult } from '@/api/albumMigration'
 import type { PhotoDto } from '@/api/album'
@@ -49,9 +49,14 @@ export const useAlbumStore = defineStore('album', () => {
   const canManagePhoto = (photo: AlbumPhoto) =>
     user.isLoggedIn && !!photo.owner && photo.owner === user.account
 
-  // 上传照片：压缩后的 Blob 直接传服务端，成功后插到列表最前
-  const addPhoto = async (file: Blob, description = '', filename?: string): Promise<AlbumPhoto> => {
-    const { photo } = await uploadPhoto(file, description, filename)
+  // 上传照片：压缩后的 Blob 直接传服务端，成功后插到列表最前；可回传上传进度
+  const addPhoto = async (
+    file: Blob,
+    description = '',
+    filename?: string,
+    onProgress?: (percent: number) => void,
+  ): Promise<AlbumPhoto> => {
+    const { photo } = await uploadPhotoWithProgress(file, description, filename, onProgress)
     const created = toPhoto(photo)
     photos.value.unshift(created)
     return created

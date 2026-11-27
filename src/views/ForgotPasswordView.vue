@@ -10,8 +10,9 @@ import { useRouter } from 'vue-router'
 import loginBg from '@/assets/img/login.jpg'
 // 认证页统一布局：背景图 + 半透明卡片
 import AuthLayout from '@/components/AuthLayout.vue'
-// 注册表查询与密码更新
-import { findUser, updatePassword } from '@/api/user'
+// 找回密码：验证码由服务端下发并校验，密码重置写入服务端账号
+import { resetPassword, sendPasswordCode } from '@/api/auth'
+import { ApiRequestError } from '@/api/http'
 
 interface ResetForm {
   phone: string
@@ -23,8 +24,6 @@ interface ResetForm {
 const router = useRouter()
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
-// 已下发的演示验证码，真实项目由后端发送并校验
-const smsCodeSent = ref('')
 // 重新获取验证码的倒计时秒数
 const countdown = ref(0)
 let countdownTimer: number | undefined
@@ -45,20 +44,7 @@ const rules: FormRules<ResetForm> = {
   ],
   smsCode: [
     { required: true, message: '请填写短信验证码', trigger: 'blur' },
-    {
-      validator: (_rule, value, callback) => {
-        if (!smsCodeSent.value) {
-          callback(new Error('请先获取验证码'))
-          return
-        }
-        if (value !== smsCodeSent.value) {
-          callback(new Error('验证码不正确'))
-          return
-        }
-        callback()
-      },
-      trigger: 'blur',
-    },
+    { pattern: /^\d{6}$/, message: '验证码为 6 位数字', trigger: 'blur' },
   ],
   password: [
     { required: true, message: '请填写新密码', trigger: 'blur' },
@@ -88,18 +74,10 @@ const canSubmit = computed(
     form.confirmPassword.length >= 6,
 )
 
-// 发送验证码：先校验手机号并确认账号已注册，再生成演示验证码并倒计时
-const sendSmsCode = async () => {
-  if (countdown.value > 0 || !formRef.value) return
-  const valid = await formRef.value.validateField('phone').catch(() => false)
-  if (!valid) return
-  if (!findUser(form.phone)) {
-    ElMessage.warning('该手机号尚未注册')
-    return
-  }
-  smsCodeSent.value = String(Math.floor(100000 + Math.random() * 900000))
-  ElMessage.success('验证码已发送')
-  countdown.value = 60
+// 倒计时：重新获取验证码的冷却时间
+const startCountdown = (seconds: number) => {
+  if (countdownTimer) window.clearInterval(countdownTimer)
+  countdown.value = seconds
   countdownTimer = window.setInterval(() => {
     countdown.value -= 1
     if (countdown.value <= 0) {
@@ -109,12 +87,34 @@ const sendSmsCode = async () => {
   }, 1000)
 }
 
+// 发送验证码：服务端校验账号并生成 6 位验证码（写入 D1 供后端查询，不在页面展示）
+const sendSmsCode = async () => {
+  if (countdown.value > 0 || !formRef.value) return
+  const valid = await formRef.value.validateField('phone').catch(() => false)
+  if (!valid) return
+
+  try {
+    await sendPasswordCode(form.phone)
+    ElMessage.success('验证码已发送，请注意查收')
+    startCountdown(60)
+  } catch (error) {
+    if (error instanceof ApiRequestError) {
+      const retry = (error.details as { retryAfterSeconds?: number } | undefined)
+        ?.retryAfterSeconds
+      ElMessage.warning(error.message)
+      if (retry) startCountdown(Math.max(1, Math.ceil(retry)))
+      return
+    }
+    ElMessage.error('验证码发送失败，请稍后重试')
+  }
+}
+
 // 组件卸载时清掉倒计时
 onBeforeUnmount(() => {
   if (countdownTimer) window.clearInterval(countdownTimer)
 })
 
-// 提交：校验 → 更新本地注册表中的密码 → 回登录页
+// 提交：服务端校验验证码后重置密码，成功后回登录页
 const handleSubmit = async () => {
   if (!formRef.value) return
   const valid = await formRef.value.validate().catch(() => false)
@@ -122,13 +122,11 @@ const handleSubmit = async () => {
 
   submitting.value = true
   try {
-    const ok = updatePassword(form.phone, form.password)
-    if (!ok) {
-      ElMessage.error('该手机号尚未注册，无法重置密码')
-      return
-    }
+    await resetPassword(form.phone, form.smsCode, form.password)
     ElMessage.success('密码已重置，请使用新密码登录')
     router.push('/login')
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '重置失败，请稍后重试')
   } finally {
     submitting.value = false
   }
@@ -141,7 +139,7 @@ const handleSubmit = async () => {
       <h1 class="text-center text-2xl font-medium text-gray-900">找回密码</h1>
     </template>
     <template #subtitle>
-      <p class="mt-2 text-center text-sm text-gray-700">验证注册手机号后设置新密码</p>
+      <p class="mt-2 text-center text-sm text-gray-700">通过注册手机号验证身份，设置新的登录密码</p>
     </template>
 
     <el-form
@@ -181,11 +179,6 @@ const handleSubmit = async () => {
           </button>
         </div>
       </el-form-item>
-
-      <!-- 演示环境没有真实短信，把验证码固定显示出来便于测试 -->
-      <p v-if="smsCodeSent" class="-mt-2 mb-4 text-xs text-amber-600">
-        演示环境验证码：{{ smsCodeSent }}
-      </p>
 
       <el-form-item label="新密码" prop="password" class="mb-4!">
         <el-input

@@ -1,7 +1,7 @@
 // 旧版本相册数据迁移：把 localStorage 里的照片一次性上传到服务端
 // 旧数据结构见历史版本 AlbumPhoto：id / url（DataURL 或打包资源地址）/ description / createdAt
 import { readJSON, removeKey, writeJSON } from './storage'
-import { uploadPhoto } from './album'
+import { uploadPhotoWithProgress } from './album'
 
 const LEGACY_KEY = 'newyears-album'
 const MIGRATED_KEY = 'newyears-album-migrated'
@@ -55,7 +55,11 @@ const run = async (): Promise<MigrationResult> => {
     if (!item || typeof item.url !== 'string' || item.url.length === 0) continue
     try {
       const blob = await toUploadBlob(item.url)
-      await uploadPhoto(blob, (item.description ?? '').slice(0, 60), `legacy.${extensionOf(blob.type)}`)
+      await uploadPhotoWithProgress(
+        blob,
+        (item.description ?? '').slice(0, 60),
+        `legacy.${extensionOf(blob.type)}`,
+      )
       migrated += 1
     } catch {
       remaining.push(item)

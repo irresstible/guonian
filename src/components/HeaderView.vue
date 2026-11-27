@@ -22,7 +22,7 @@ const menuVisible = ref(false)
 
 // 导航项：桌面菜单和移动端抽屉共用
 const navItems = [
-  { label: '祝福许愿墙', path: '/wish' },
+  { label: '祝福墙', path: '/wish' },
   { label: '聊天室', path: '/chat' },
   { label: '新年相册', path: '/album' },
   { label: '用户中心', path: '/user' },

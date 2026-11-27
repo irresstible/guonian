@@ -13,6 +13,9 @@ import { useChatStore } from '@/stores/chat'
 import { compressImageToBlob } from '@/utils/image'
 // 接口错误：展示后端返回的具体原因（如文件过大、格式不支持）
 import { ApiRequestError } from '@/api/http'
+// 我的回复：用户中心「我的回复」页签
+import { fetchMyReplies } from '@/api/wish'
+import type { MyReplyDto } from '@/api/wish'
 import type { AlbumPhoto, Wish } from '@/types'
 // 公共组件：页面外框（含标题）、祝福卡片、照片网格与灯箱
 import PageShell from '@/components/PageShell.vue'
@@ -25,9 +28,11 @@ const wishStore = useWishStore()
 const album = useAlbumStore()
 const chat = useChatStore()
 
-// 进入用户中心同样拉取一次祝福与照片，保证「我的」数据是最新；登录后迁移旧版本地照片
+// 进入用户中心拉取「我的」数据：我的祝福、我的回复、好友；登录后迁移旧版本地照片
 onMounted(async () => {
-  wishStore.load().catch(() => ElMessage.error('祝福加载失败，请稍后重试'))
+  wishStore.loadMine(true).catch(() => ElMessage.error('祝福加载失败，请稍后重试'))
+  loadMyReplies()
+  chat.load().catch(() => undefined)
   try {
     await album.load()
   } catch {
@@ -42,13 +47,30 @@ onMounted(async () => {
   }
 })
 
+// 我的回复：独立接口，展示回复内容与原祝福摘要
+const myReplies = ref<MyReplyDto[]>([])
+const loadMyReplies = async () => {
+  try {
+    const { replies } = await fetchMyReplies()
+    myReplies.value = replies
+  } catch {
+    // 未登录或网络异常时保持空列表，不打断页面其他区块
+  }
+}
+
+// 服务端 ISO 时间转本地日期
+const formatDate = (iso: string): string => {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('zh-CN')
+}
+
 // 默认展示「我的祝福」，与主流个人主页一致
 const activeTab = ref('wish')
 
 const displayName = computed(() => user.profile.nickname || user.account || '未登录')
 const initial = computed(() => displayName.value.slice(0, 1))
-// 只展示当前账号发布的祝福
-const myWishes = computed(() => wishStore.wishes.filter((wish) => wish.owner === user.account))
+// 只展示当前账号发布的祝福：来自独立接口，不受许愿墙分页影响
+const myWishes = computed(() => wishStore.myWishes)
 // 我的相册：只看本人上传的照片
 const myPhotos = computed(() =>
   album.photos.filter((photo) => photo.owner === user.account),
@@ -71,7 +93,14 @@ watch(
   },
 )
 
-const handleAvatarChange = async (uploadFile: UploadFile) => {
+// ---------- 头像裁剪 ----------
+const avatarCropVisible = ref(false)
+const avatarSource = ref('')
+const avatarZoom = ref(1)
+const avatarSaving = ref(false)
+
+// 选择头像后先进入裁剪预览，确认后再上传
+const handleAvatarChange = (uploadFile: UploadFile) => {
   const raw = uploadFile.raw
   if (!raw) return
   if (!raw.type.startsWith('image/')) {
@@ -82,14 +111,58 @@ const handleAvatarChange = async (uploadFile: UploadFile) => {
     ElMessage.warning('头像大小不能超过 5MB')
     return
   }
+  avatarSource.value = URL.createObjectURL(raw)
+  avatarZoom.value = 1
+  avatarCropVisible.value = true
+}
+
+// 关闭弹窗时释放预览地址，避免内存泄漏
+const resetAvatarCrop = () => {
+  if (avatarSource.value) URL.revokeObjectURL(avatarSource.value)
+  avatarSource.value = ''
+  avatarZoom.value = 1
+}
+
+// 按圆形预览中心裁剪成 256px 正方形，优先输出 WebP
+const confirmAvatarCrop = async () => {
+  if (!avatarSource.value) return
+  avatarSaving.value = true
   try {
-    // 压缩成 JPEG Blob 后再上传，减少 R2 存储与传输体积
-    const blob = await compressImageToBlob(raw, { maxEdge: 256, quality: 0.85 })
+    const image = new Image()
+    image.src = avatarSource.value
+    await image.decode()
+
+    // 缩放倍数越大，裁剪的源区域越小；中心对齐与预览一致
+    const side = Math.min(image.naturalWidth, image.naturalHeight) / avatarZoom.value
+    const sx = (image.naturalWidth - side) / 2
+    const sy = (image.naturalHeight - side) / 2
+
+    const canvas = document.createElement('canvas')
+    canvas.width = 256
+    canvas.height = 256
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('无法创建画布')
+    ctx.drawImage(image, sx, sy, side, side, 0, 0, 256, 256)
+
+    const mime = canvas.toDataURL('image/webp').startsWith('data:image/webp')
+      ? 'image/webp'
+      : 'image/jpeg'
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (item) => (item ? resolve(item) : reject(new Error('头像处理失败'))),
+        mime,
+        0.85,
+      )
+    })
+
     await user.uploadAvatar(blob)
     profileForm.avatar = user.profile.avatar
+    avatarCropVisible.value = false
     ElMessage.success('头像已更新')
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : '头像上传失败，请稍后重试')
+  } finally {
+    avatarSaving.value = false
   }
 }
 
@@ -285,7 +358,7 @@ const logout = () => {
 </script>
 
 <template>
-  <PageShell variant="gradient" title="用户中心" subtitle="管理你的资料、祝福与相册">
+  <PageShell variant="gradient" title="用户中心" subtitle="管理资料、祝福、相册与好友">
     <!-- 资料头图：封面 + 头像 + 昵称签名 + 统计 -->
     <section
       class="mt-6 overflow-hidden rounded-3xl border border-line bg-white/90 shadow-md shadow-gold-200/40"
@@ -306,7 +379,7 @@ const logout = () => {
               <p class="truncate text-lg font-semibold text-ink-900">{{ displayName }}</p>
               <p class="text-xs text-ink-400">@{{ user.account }}</p>
               <p class="mt-1 truncate text-sm text-ink-500">
-                {{ user.profile.signature || '这个人很懒，还没写个性签名' }}
+                {{ user.profile.signature || '还没有个性签名' }}
               </p>
             </div>
           </div>
@@ -330,10 +403,14 @@ const logout = () => {
             <p class="text-lg font-semibold text-brand-600">{{ myPhotos.length }}</p>
             <p class="text-xs text-ink-500">我的照片</p>
           </button>
-          <div class="px-2 text-center">
+          <button
+            type="button"
+            class="cursor-pointer px-2 text-center"
+            @click="activeTab = 'friend'"
+          >
             <p class="text-lg font-semibold text-brand-600">{{ chat.friends.length }}</p>
             <p class="text-xs text-ink-500">聊天好友</p>
-          </div>
+          </button>
         </div>
       </div>
     </section>
@@ -403,7 +480,63 @@ const logout = () => {
             </template>
           </PhotoGrid>
           <p v-if="!myPhotos.length" class="mt-6 text-center text-sm text-ink-400">
-            还没有照片，点击「上传照片」添加第一张
+            还没有照片，点「上传照片」添加第一张
+          </p>
+        </el-tab-pane>
+
+        <!-- 我的回复 -->
+        <el-tab-pane :label="`我的回复（${myReplies.length}）`" name="reply">
+          <div v-if="myReplies.length" class="mt-2 space-y-3">
+            <article
+              v-for="reply in myReplies"
+              :key="reply.id"
+              class="rounded-2xl border border-line bg-gold-50/40 p-4"
+            >
+              <div class="flex items-center justify-between gap-3 text-xs text-ink-400">
+                <span class="truncate">回复了《{{ reply.wishContent }}》</span>
+                <span class="shrink-0">{{ formatDate(reply.createdAt) }}</span>
+              </div>
+              <p class="mt-2 text-sm leading-relaxed text-ink-800">{{ reply.content }}</p>
+              <RouterLink
+                :to="`/wish?wish=${reply.wishId}`"
+                class="mt-2 inline-block text-xs text-brand-600 no-underline hover:text-brand-700"
+              >
+                查看原祝福
+              </RouterLink>
+            </article>
+          </div>
+          <p v-else class="mt-10 text-center text-sm text-ink-400">
+            你还没有回复过别人的祝福
+          </p>
+        </el-tab-pane>
+
+        <!-- 我的好友 -->
+        <el-tab-pane :label="`我的好友（${chat.friends.length}）`" name="friend">
+          <ul v-if="chat.friends.length" class="mt-2 space-y-3">
+            <li
+              v-for="friend in chat.friends"
+              :key="friend.id"
+              class="flex items-center gap-3 rounded-2xl border border-line bg-white p-4"
+            >
+              <el-avatar :size="40">{{ friend.name.slice(0, 1) }}</el-avatar>
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium text-ink-800">{{ friend.name }}</p>
+                <p class="truncate text-xs text-ink-400">
+                  {{ chat.lastMessage(friend.id)?.content || '还没有聊天记录' }}
+                </p>
+              </div>
+              <el-badge
+                v-if="chat.unreadByFriend(friend.id)"
+                :value="chat.unreadByFriend(friend.id)"
+                :max="99"
+              />
+              <RouterLink to="/chat" class="text-xs text-brand-600 no-underline hover:text-brand-700">
+                去聊天
+              </RouterLink>
+            </li>
+          </ul>
+          <p v-else class="mt-10 text-center text-sm text-ink-400">
+            还没有好友，去聊天室添加吧
           </p>
         </el-tab-pane>
 
@@ -490,6 +623,34 @@ const logout = () => {
       <template #footer>
         <el-button @click="photoEditVisible = false">取消</el-button>
         <el-button type="primary" @click="savePhotoDescription">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 头像裁剪预览：圆形取景，滑块缩放 -->
+    <el-dialog
+      v-model="avatarCropVisible"
+      title="调整头像"
+      width="360px"
+      @closed="resetAvatarCrop"
+    >
+      <div class="flex flex-col items-center gap-4">
+        <div class="h-60 w-60 overflow-hidden rounded-full bg-gold-50 ring-4 ring-gold-100">
+          <img
+            v-if="avatarSource"
+            :src="avatarSource"
+            alt="头像裁剪预览"
+            class="h-full w-full object-cover"
+            :style="{ transform: `scale(${avatarZoom})` }"
+          />
+        </div>
+        <el-slider v-model="avatarZoom" :min="1" :max="3" :step="0.05" class="w-full" />
+        <p class="text-center text-xs text-ink-400">拖动滑块缩放，圆形区域内的内容会作为头像</p>
+      </div>
+      <template #footer>
+        <el-button @click="avatarCropVisible = false">取消</el-button>
+        <el-button type="primary" :loading="avatarSaving" @click="confirmAvatarCrop">
+          保存头像
+        </el-button>
       </template>
     </el-dialog>
 

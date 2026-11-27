@@ -3,7 +3,7 @@ import type { Context } from 'hono'
 import { getCookie } from 'hono/cookie'
 import type { AppEnv } from '../lib/env'
 import { ApiError } from '../lib/errors'
-import { hashPassword, randomToken, sha256Hex, verifyPassword } from '../lib/crypto'
+import { hashPassword, randomToken, sha256Hex, timingSafeEqual, verifyPassword } from '../lib/crypto'
 import { getJwtSecret, signAccessToken } from '../lib/jwt'
 import {
   ACCESS_TTL_SECONDS,
@@ -26,6 +26,15 @@ const AVATAR_TYPES: Record<string, string> = {
   'image/webp': 'webp',
 }
 
+// 找回密码：验证码 5 分钟有效，60 秒内不可重复发送，输错 5 次作废
+const RESET_CODE_TTL_SECONDS = 5 * 60
+const RESET_CODE_RESEND_SECONDS = 60
+const MAX_RESET_ATTEMPTS = 5
+
+// 图形验证码：4 位字符，5 分钟过期，一次性使用（无论对错都作废）
+const CAPTCHA_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const CAPTCHA_TTL_SECONDS = 5 * 60
+
 interface UserRow {
   id: number
   account: string
@@ -45,14 +54,6 @@ interface PublicUser {
   avatarUrl: string | null
 }
 
-interface PublicUserRow {
-  id: number
-  account: string
-  nickname: string | null
-  signature: string | null
-  updated_at: string | null
-}
-
 interface RefreshTokenRow {
   id: string
   user_id: number
@@ -61,12 +62,93 @@ interface RefreshTokenRow {
   revoked_at: string | null
 }
 
-// 注册：创建账号与默认资料，并直接登录
+// 图形验证码：后端生成字符与 SVG 图片，答案只存哈希；前端只负责展示图片。
+// demoAnswer 仅在非生产环境返回，供本地自动化测试使用；生产环境不回传答案。
+auth.get('/captcha', async (c) => {
+  const id = crypto.randomUUID()
+  const answer = createCaptchaAnswer()
+  const answerHash = await sha256Hex(`${id}:${answer}`)
+  const now = new Date()
+  const expiresAt = new Date(now.getTime() + CAPTCHA_TTL_SECONDS * 1000).toISOString()
+
+  // 顺手清理过期记录，避免表膨胀
+  await c.env.DB.prepare('DELETE FROM captcha_challenges WHERE expires_at <= ?')
+    .bind(now.toISOString())
+    .run()
+  await c.env.DB.prepare(
+    'INSERT INTO captcha_challenges (id, answer_hash, expires_at, created_at) VALUES (?, ?, ?, ?)',
+  )
+    .bind(id, answerHash, expiresAt, now.toISOString())
+    .run()
+
+  const svg = createCaptchaSvg(answer)
+  return c.json({
+    ok: true,
+    captchaId: id,
+    image: `data:image/svg+xml;base64,${btoa(svg)}`,
+    expiresInSeconds: CAPTCHA_TTL_SECONDS,
+    // 生产环境绝不回传答案，否则验证码形同虚设
+    ...(c.env.APP_ENV === 'production' ? {} : { demoAnswer: answer }),
+  })
+})
+
+// 注册第一步：校验手机号未被占用后生成验证码。
+// 演示环境没有短信通道：验证码明文写入 D1 供管理员查询，接口不返回、页面不显示。
+auth.post('/register-code', async (c) => {
+  const body = await readJsonObject(c)
+  const account = normalizeAccount(body.account)
+
+  const existing = await c.env.DB.prepare('SELECT id FROM users WHERE account = ?')
+    .bind(account)
+    .first<{ id: number }>()
+  if (existing) throw new ApiError(409, 'ACCOUNT_EXISTS', '该手机号已注册')
+
+  const previous = await c.env.DB.prepare(
+    'SELECT created_at FROM register_codes WHERE account = ?',
+  )
+    .bind(account)
+    .first<{ created_at: string }>()
+  if (previous) {
+    const elapsed = Date.now() - Date.parse(previous.created_at)
+    const wait = RESET_CODE_RESEND_SECONDS * 1000 - elapsed
+    if (wait > 0) {
+      throw new ApiError(429, 'CODE_TOO_FREQUENT', '验证码发送过于频繁，请稍后再试', {
+        retryAfterSeconds: Math.ceil(wait / 1000),
+      })
+    }
+  }
+
+  const code = (crypto.getRandomValues(new Uint32Array(1))[0] % 1000000)
+    .toString()
+    .padStart(6, '0')
+  const codeHash = await sha256Hex(`${account}:${code}`)
+  const now = new Date()
+  const expiresAt = new Date(now.getTime() + RESET_CODE_TTL_SECONDS * 1000).toISOString()
+
+  await c.env.DB.prepare(
+    `INSERT INTO register_codes (account, code_hash, code, expires_at, attempts, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)
+     ON CONFLICT(account) DO UPDATE SET
+       code_hash = excluded.code_hash,
+       code = excluded.code,
+       expires_at = excluded.expires_at,
+       attempts = 0,
+       created_at = excluded.created_at`,
+  )
+    .bind(account, codeHash, code, expiresAt, now.toISOString())
+    .run()
+
+  return c.json({ ok: true, expiresInSeconds: RESET_CODE_TTL_SECONDS })
+})
+
+// 注册第二步：校验短信验证码后创建账号与默认资料，并直接登录
 auth.post('/register', async (c) => {
   const body = await readJsonObject(c)
   const account = normalizeAccount(body.account)
   const password = normalizePassword(body.password)
   const nickname = normalizeNickname(body.nickname, account)
+  // 验证码不通过时不创建账号
+  await verifySmsCode(c.env.DB, 'register_codes', account, body.code)
 
   const existing = await c.env.DB.prepare('SELECT id FROM users WHERE account = ?')
     .bind(account)
@@ -93,6 +175,8 @@ auth.post('/register', async (c) => {
 // 登录：连续失败 5 次锁定 15 分钟
 auth.post('/login', async (c) => {
   const body = await readJsonObject(c)
+  // 图形验证码不通过时不进入密码校验，也不累计密码失败次数
+  await verifyCaptcha(c.env.DB, body.captchaId, body.captchaInput)
   const account = normalizeAccount(body.account)
   const password = normalizePassword(body.password)
 
@@ -179,6 +263,114 @@ auth.post('/logout', async (c) => {
       .bind(new Date().toISOString(), tokenHash)
       .run()
   }
+  clearAuthCookies(c, c.env)
+  return c.json({ ok: true })
+})
+
+// 找回密码第一步：校验账号后下发验证码。
+// 演示环境没有接短信通道，验证码明文写入 D1 供站长查询，接口不返回。
+auth.post('/sms-code', async (c) => {
+  const body = await readJsonObject(c)
+  const account = normalizeAccount(body.account)
+
+  const user = await c.env.DB.prepare('SELECT id FROM users WHERE account = ?')
+    .bind(account)
+    .first<{ id: number }>()
+  if (!user) throw new ApiError(404, 'ACCOUNT_NOT_FOUND', '该账号尚未注册')
+
+  const previous = await c.env.DB.prepare(
+    'SELECT created_at FROM password_reset_codes WHERE account = ?',
+  )
+    .bind(account)
+    .first<{ created_at: string }>()
+  if (previous) {
+    const elapsed = Date.now() - Date.parse(previous.created_at)
+    const wait = RESET_CODE_RESEND_SECONDS * 1000 - elapsed
+    if (wait > 0) {
+      throw new ApiError(429, 'CODE_TOO_FREQUENT', '验证码发送过于频繁，请稍后再试', {
+        retryAfterSeconds: Math.ceil(wait / 1000),
+      })
+    }
+  }
+
+  const code = (crypto.getRandomValues(new Uint32Array(1))[0] % 1000000)
+    .toString()
+    .padStart(6, '0')
+  const codeHash = await sha256Hex(`${account}:${code}`)
+  const now = new Date()
+  const expiresAt = new Date(now.getTime() + RESET_CODE_TTL_SECONDS * 1000).toISOString()
+
+  await c.env.DB.prepare(
+    `INSERT INTO password_reset_codes (account, code_hash, code, expires_at, attempts, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)
+     ON CONFLICT(account) DO UPDATE SET
+       code_hash = excluded.code_hash,
+       code = excluded.code,
+       expires_at = excluded.expires_at,
+       attempts = 0,
+       created_at = excluded.created_at`,
+  )
+    .bind(account, codeHash, code, expiresAt, now.toISOString())
+    .run()
+
+  return c.json({ ok: true, expiresInSeconds: RESET_CODE_TTL_SECONDS })
+})
+
+// 找回密码第二步：校验验证码后重置密码，并吊销该账号全部刷新令牌
+auth.post('/reset-password', async (c) => {
+  const body = await readJsonObject(c)
+  const account = normalizeAccount(body.account)
+  const password = normalizePassword(body.password)
+  const code = typeof body.code === 'string' ? body.code.trim() : ''
+  if (!/^\d{6}$/u.test(code)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '请输入 6 位数字验证码', { field: 'code' })
+  }
+
+  const row = await c.env.DB.prepare(
+    'SELECT code_hash, expires_at, attempts FROM password_reset_codes WHERE account = ?',
+  )
+    .bind(account)
+    .first<{ code_hash: string; expires_at: string; attempts: number }>()
+  if (!row) throw new ApiError(400, 'CODE_INVALID', '请先获取验证码')
+
+  if (Date.parse(row.expires_at) <= Date.now()) {
+    await c.env.DB.prepare('DELETE FROM password_reset_codes WHERE account = ?').bind(account).run()
+    throw new ApiError(400, 'CODE_EXPIRED', '验证码已过期，请重新获取')
+  }
+  if (row.attempts >= MAX_RESET_ATTEMPTS) {
+    throw new ApiError(429, 'CODE_LOCKED', '验证码尝试次数过多，请重新获取')
+  }
+
+  const expected = await sha256Hex(`${account}:${code}`)
+  if (!timingSafeEqual(expected, row.code_hash)) {
+    await c.env.DB.prepare(
+      'UPDATE password_reset_codes SET attempts = attempts + 1 WHERE account = ?',
+    )
+      .bind(account)
+      .run()
+    throw new ApiError(400, 'CODE_INVALID', '验证码不正确')
+  }
+
+  const user = await c.env.DB.prepare('SELECT id FROM users WHERE account = ?')
+    .bind(account)
+    .first<{ id: number }>()
+  if (!user) throw new ApiError(404, 'ACCOUNT_NOT_FOUND', '该账号尚未注册')
+
+  const { hash, salt, iterations } = await hashPassword(password)
+  const now = new Date().toISOString()
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?,
+         failed_attempts = 0, locked_until = NULL, updated_at = ?
+       WHERE id = ?`,
+    ).bind(hash, salt, iterations, now, user.id),
+    c.env.DB.prepare(
+      'UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL',
+    ).bind(now, user.id),
+    c.env.DB.prepare('DELETE FROM password_reset_codes WHERE account = ?').bind(account),
+  ])
+
+  // 重置后所有旧会话失效，浏览器里的 Cookie 一并清掉
   clearAuthCookies(c, c.env)
   return c.json({ ok: true })
 })
@@ -319,6 +511,117 @@ async function getPublicUser(db: D1Database, userId: number): Promise<PublicUser
       ? `/api/v1/avatars/${row.id}?v=${encodeURIComponent(row.updated_at ?? '')}`
       : null,
   }
+}
+
+function randomInt(maxExclusive: number): number {
+  return crypto.getRandomValues(new Uint32Array(1))[0] % maxExclusive
+}
+
+function createCaptchaAnswer(length = 4): string {
+  let result = ''
+  for (let i = 0; i < length; i += 1) {
+    result += CAPTCHA_CHARS[randomInt(CAPTCHA_CHARS.length)]
+  }
+  return result
+}
+
+// Workers 没有 Canvas，用 SVG 绘制：干扰线 + 随机旋转字符 + 干扰点
+function createCaptchaSvg(answer: string): string {
+  const width = 120
+  const height = 40
+  const channel = (min: number, span: number) => min + randomInt(span)
+  const parts: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+    `<rect width="${width}" height="${height}" fill="#f3f4f6"/>`,
+  ]
+  for (let i = 0; i < 4; i += 1) {
+    parts.push(
+      `<line x1="${randomInt(width)}" y1="${randomInt(height)}" x2="${randomInt(width)}" y2="${randomInt(height)}" stroke="rgb(${channel(120, 80)},${channel(120, 80)},${channel(120, 80)})" stroke-opacity="0.6"/>`,
+    )
+  }
+  for (let i = 0; i < answer.length; i += 1) {
+    const fontSize = 22 + randomInt(7)
+    const rotate = randomInt(41) - 20
+    const x = 12 + i * 27
+    const y = Math.round(height / 2 + fontSize / 3)
+    parts.push(
+      `<text x="${x}" y="${y}" font-family="Arial" font-weight="bold" font-size="${fontSize}" fill="rgb(${channel(30, 90)},${channel(30, 90)},${channel(30, 90)})" transform="rotate(${rotate} ${x} ${y})">${answer.charAt(i)}</text>`,
+    )
+  }
+  for (let i = 0; i < 30; i += 1) {
+    parts.push(
+      `<circle cx="${randomInt(width)}" cy="${randomInt(height)}" r="1" fill="rgb(${randomInt(256)},${randomInt(256)},${randomInt(256)})" fill-opacity="0.5"/>`,
+    )
+  }
+  parts.push('</svg>')
+  return parts.join('')
+}
+
+// 校验图形验证码：一次性使用，取出后即删除；过期或答案不一致都视为失败
+async function verifyCaptcha(
+  db: D1Database,
+  captchaId: unknown,
+  captchaInput: unknown,
+): Promise<void> {
+  const id = typeof captchaId === 'string' ? captchaId : ''
+  const input = typeof captchaInput === 'string' ? captchaInput.trim().toUpperCase() : ''
+  if (!id || input.length !== 4) {
+    throw new ApiError(400, 'CAPTCHA_INVALID', '请输入 4 位图形验证码', { field: 'captcha' })
+  }
+
+  const row = await db
+    .prepare('SELECT answer_hash, expires_at FROM captcha_challenges WHERE id = ?')
+    .bind(id)
+    .first<{ answer_hash: string; expires_at: string }>()
+  await db.prepare('DELETE FROM captcha_challenges WHERE id = ?').bind(id).run()
+
+  if (!row || Date.parse(row.expires_at) <= Date.now()) {
+    throw new ApiError(400, 'CAPTCHA_INVALID', '图形验证码已失效，请刷新后重试', {
+      field: 'captcha',
+    })
+  }
+  const expected = await sha256Hex(`${id}:${input}`)
+  if (!timingSafeEqual(expected, row.answer_hash)) {
+    throw new ApiError(400, 'CAPTCHA_INVALID', '图形验证码不正确', { field: 'captcha' })
+  }
+}
+
+// 校验短信验证码：过期、次数超限、答案不一致都视为失败；成功后立即删除，一次性使用
+async function verifySmsCode(
+  db: D1Database,
+  table: 'password_reset_codes' | 'register_codes',
+  account: string,
+  value: unknown,
+): Promise<void> {
+  const code = typeof value === 'string' ? value.trim() : ''
+  if (!/^\d{6}$/u.test(code)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '请输入 6 位数字验证码', { field: 'code' })
+  }
+
+  const row = await db
+    .prepare(`SELECT code_hash, expires_at, attempts FROM ${table} WHERE account = ?`)
+    .bind(account)
+    .first<{ code_hash: string; expires_at: string; attempts: number }>()
+  if (!row) throw new ApiError(400, 'CODE_INVALID', '请先获取验证码')
+
+  if (Date.parse(row.expires_at) <= Date.now()) {
+    await db.prepare(`DELETE FROM ${table} WHERE account = ?`).bind(account).run()
+    throw new ApiError(400, 'CODE_EXPIRED', '验证码已过期，请重新获取')
+  }
+  if (row.attempts >= MAX_RESET_ATTEMPTS) {
+    throw new ApiError(429, 'CODE_LOCKED', '验证码尝试次数过多，请重新获取')
+  }
+
+  const expected = await sha256Hex(`${account}:${code}`)
+  if (!timingSafeEqual(expected, row.code_hash)) {
+    await db
+      .prepare(`UPDATE ${table} SET attempts = attempts + 1 WHERE account = ?`)
+      .bind(account)
+      .run()
+    throw new ApiError(400, 'CODE_INVALID', '验证码不正确')
+  }
+
+  await db.prepare(`DELETE FROM ${table} WHERE account = ?`).bind(account).run()
 }
 
 async function readJsonObject(c: Context<AppEnv>): Promise<Record<string, unknown>> {

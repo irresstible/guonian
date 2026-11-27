@@ -3,6 +3,7 @@ import type { Context } from 'hono'
 import type { AppEnv } from '../lib/env'
 import { ApiError } from '../lib/errors'
 import { blobToBytes } from '../lib/db'
+import { cachedJson } from '../lib/cache'
 import { requireAuth } from '../middleware/auth'
 
 const photos = new Hono<AppEnv>()
@@ -23,16 +24,18 @@ interface PhotoRow {
   account: string | null
 }
 
-// 游客可读：相册列表
-photos.get('/', async (c) => {
-  const { results } = await c.env.DB.prepare(
-    `SELECT p.id, p.description, p.created_at, p.owner_id, u.account
-     FROM photos p LEFT JOIN users u ON u.id = p.owner_id
-     ORDER BY p.id DESC`,
-  ).all<PhotoRow>()
+// 游客可读：相册列表（走边缘缓存，弱网下更快）
+photos.get('/', async (c) =>
+  cachedJson(c, async () => {
+    const { results } = await c.env.DB.prepare(
+      `SELECT p.id, p.description, p.created_at, p.owner_id, u.account
+       FROM photos p LEFT JOIN users u ON u.id = p.owner_id
+       ORDER BY p.id DESC`,
+    ).all<PhotoRow>()
 
-  return c.json({ ok: true, photos: results.map(toPhotoDto) })
-})
+    return c.json({ ok: true, photos: results.map(toPhotoDto) })
+  }),
+)
 
 // 上传照片：登录用户可用，图片 BLOB 直接存 D1
 photos.post('/', requireAuth, async (c) => {

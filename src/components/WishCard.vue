@@ -72,6 +72,17 @@ const removeReply = async (reply: WishReply) => {
     ElMessage.error(error instanceof ApiRequestError ? error.message : '撤回失败，请稍后重试')
   }
 }
+
+// 分享祝福：复制带 ?wish=id 的链接，打开后自动定位并高亮
+const shareWish = async () => {
+  const url = `${window.location.origin}/wish?wish=${props.wish.id}`
+  try {
+    await navigator.clipboard.writeText(url)
+    ElMessage.success('分享链接已复制')
+  } catch {
+    ElMessage.info(`分享链接：${url}`)
+  }
+}
 </script>
 
 <template>
@@ -122,11 +133,9 @@ const removeReply = async (reply: WishReply) => {
       </li>
     </ul>
 
-    <!-- 操作栏：本人显示编辑/删除，非本人显示回复 -->
-    <div
-      v-if="canManage || canReply"
-      class="mt-3 flex items-center justify-end gap-1 border-t border-line pt-2"
-    >
+    <!-- 操作栏：分享常驻；本人显示编辑/删除，非本人显示回复 -->
+    <div class="mt-3 flex items-center justify-end gap-1 border-t border-line pt-2">
+      <el-button link size="small" @click="shareWish">分享</el-button>
       <el-button v-if="editable && canManage" link type="primary" size="small" @click="emit('edit', wish)">
         编辑
       </el-button>
@@ -134,7 +143,7 @@ const removeReply = async (reply: WishReply) => {
         删除
       </el-button>
       <el-button v-if="canReply" link type="primary" size="small" @click="toggleReply">
-        {{ replying ? '取消' : '回复' }}
+        {{ replying ? '取消' : `回复${wish.replies.length ? `（${wish.replies.length}）` : ''}` }}
       </el-button>
     </div>
 

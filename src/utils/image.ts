@@ -55,16 +55,21 @@ export const compressImage = async (
   return canvas.toDataURL('image/jpeg', quality)
 }
 
+// 检测浏览器能否输出 WebP：能则优先使用，同画质体积通常比 JPEG 小 25%-35%
+const supportsWebp = (canvas: HTMLCanvasElement): boolean =>
+  canvas.toDataURL('image/webp').startsWith('data:image/webp')
+
 // 输出 Blob：上传到服务端时使用，避免 base64 膨胀
 export const compressImageToBlob = async (
   file: File,
   { quality = 0.82, ...options }: CompressOptions = {},
 ): Promise<Blob> => {
   const canvas = await renderToCanvas(file, options)
+  const mime = supportsWebp(canvas) ? 'image/webp' : 'image/jpeg'
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error('图片压缩失败'))),
-      'image/jpeg',
+      mime,
       quality,
     )
   })

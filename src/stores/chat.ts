@@ -111,18 +111,22 @@ export const useChatStore = defineStore('chat', () => {
     await markRead(friendId)
   }
 
-  // 聊天页打开期间定时刷新：好友概况始终更新，当前会话已加载时才刷新消息
+  // 聊天页打开期间定时刷新：先更新好友概况，再按最后一条消息 id 增量拉取当前会话
   const refresh = async () => {
-    if (!user.isLoggedIn) return
+    if (!user.isLoggedIn || document.hidden) return
     await load(true)
 
     const friendId = activeFriendId.value
     if (!friendId || !messages.value[friendId]) return
     const friend = friends.value.find((item) => item.id === friendId)
-    const { messages: list } = await fetchMessages(friendId)
+    const current = messages.value[friendId]
+    const since = current.reduce((max, item) => Math.max(max, item.id), 0)
+    const { messages: list } = await fetchMessages(friendId, since)
+    if (!list.length) return
+
     messages.value = {
       ...messages.value,
-      [friendId]: list.map((item) => toChatMessage(item, friend?.account)),
+      [friendId]: [...current, ...list.map((item) => toChatMessage(item, friend?.account))],
     }
     await markRead(friendId)
   }

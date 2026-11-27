@@ -15,15 +15,51 @@ interface SessionResponse {
   user: AuthUser
 }
 
+// 图形验证码：后端生成 SVG 与答案，前端只读取图片；提交时回传 id + 用户输入
+export interface CaptchaPayload {
+  captchaId: string
+  captchaInput: string
+}
+
+export interface CaptchaChallenge {
+  ok: true
+  captchaId: string
+  // data:image/svg+xml;base64,... 直接绑定到 <img src>
+  image: string
+  expiresInSeconds: number
+  // 演示环境返回，便于自动化测试；前端 UI 不展示
+  demoAnswer?: string
+}
+
+export const fetchCaptcha = (): Promise<CaptchaChallenge> =>
+  apiRequest<CaptchaChallenge>('/auth/captcha')
+
+// 注册第一步：校验手机号后生成验证码（演示环境没有短信通道，验证码写入服务端 D1 供管理员查询）
+export const sendRegisterCode = (
+  account: string,
+): Promise<{ ok: true; expiresInSeconds: number }> =>
+  apiRequest<{ ok: true; expiresInSeconds: number }>('/auth/register-code', {
+    method: 'POST',
+    body: { account },
+  })
+
 export const registerAccount = (payload: {
   account: string
   password: string
   nickname?: string
+  code: string
 }): Promise<SessionResponse> =>
   apiRequest<SessionResponse>('/auth/register', { method: 'POST', body: payload })
 
-export const loginAccount = (account: string, password: string): Promise<SessionResponse> =>
-  apiRequest<SessionResponse>('/auth/login', { method: 'POST', body: { account, password } })
+export const loginAccount = (
+  account: string,
+  password: string,
+  captcha: CaptchaPayload,
+): Promise<SessionResponse> =>
+  apiRequest<SessionResponse>('/auth/login', {
+    method: 'POST',
+    body: { account, password, ...captcha },
+  })
 
 export const fetchMe = (): Promise<SessionResponse> => apiRequest<SessionResponse>('/auth/me')
 
@@ -42,3 +78,23 @@ export const uploadAvatar = (file: Blob, filename = 'avatar.jpg'): Promise<Sessi
 
 export const logoutSession = (): Promise<{ ok: true }> =>
   apiRequest<{ ok: true }>('/auth/logout', { method: 'POST' })
+
+// 找回密码：服务端生成验证码并写入 D1，接口不返回明文
+export const sendPasswordCode = (
+  account: string,
+): Promise<{ ok: true; expiresInSeconds: number }> =>
+  apiRequest<{ ok: true; expiresInSeconds: number }>('/auth/sms-code', {
+    method: 'POST',
+    body: { account },
+  })
+
+// 找回密码：验证码校验通过后重置密码，并吊销该账号的旧会话
+export const resetPassword = (
+  account: string,
+  code: string,
+  password: string,
+): Promise<{ ok: true }> =>
+  apiRequest<{ ok: true }>('/auth/reset-password', {
+    method: 'POST',
+    body: { account, code, password },
+  })

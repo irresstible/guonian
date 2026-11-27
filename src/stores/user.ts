@@ -62,14 +62,23 @@ export const useUserStore = defineStore('user', () => {
     return readyPromise
   }
 
-  // 登录：服务端校验密码与锁定状态，成功后写入 httpOnly Cookie
-  const login = async (value: string, password: string) => {
-    const { user } = await loginAccount(value, password)
+  // 登录：先由服务端校验图形验证码，再校验密码与锁定状态，成功后写入 httpOnly Cookie
+  const login = async (
+    value: string,
+    password: string,
+    captcha: { captchaId: string; captchaInput: string },
+  ) => {
+    const { user } = await loginAccount(value, password, captcha)
     applySession(user)
   }
 
-  // 注册：服务端创建账号并直接建立会话
-  const register = async (payload: { account: string; nickname: string; password: string }) => {
+  // 注册：服务端校验短信验证码后创建账号并直接建立会话
+  const register = async (payload: {
+    account: string
+    nickname: string
+    password: string
+    code: string
+  }) => {
     const { user } = await registerAccount(payload)
     applySession(user)
   }

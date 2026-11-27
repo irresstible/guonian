@@ -3,6 +3,7 @@ import type { Context } from 'hono'
 import type { AppEnv } from '../lib/env'
 import { ApiError } from '../lib/errors'
 import { blobToBytes } from '../lib/db'
+import { cachedJson } from '../lib/cache'
 import { requireAuth } from '../middleware/auth'
 
 const wishes = new Hono<AppEnv>()
@@ -11,17 +12,6 @@ const MAX_CONTENT_LENGTH = 120
 const MAX_REPLY_LENGTH = 120
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 100
-
-interface WishRow {
-  id: number
-  name: string
-  content: string
-  created_at: string
-  user_id: number | null
-  avatar_snapshot: ArrayBuffer | null
-  avatar_mime: string | null
-  account: string | null
-}
 
 interface ReplyRow {
   id: number
@@ -79,19 +69,67 @@ async function loadReplies(db: D1Database, wishIds: number[]): Promise<Map<numbe
   return map
 }
 
-// 游客可读：按发布时间倒序返回祝福列表
-wishes.get('/', async (c) => {
-  const limit = clampNumber(c.req.query('limit'), DEFAULT_LIMIT, 1, MAX_LIMIT)
-  const offset = clampNumber(c.req.query('offset'), 0, 0, Number.MAX_SAFE_INTEGER)
+// 游客可读：支持「最新 / 最热」排序与分页，并走边缘缓存
+wishes.get('/', async (c) =>
+  cachedJson(c, async () => {
+    const limit = clampNumber(c.req.query('limit'), DEFAULT_LIMIT, 1, MAX_LIMIT)
+    const offset = clampNumber(c.req.query('offset'), 0, 0, Number.MAX_SAFE_INTEGER)
+    const hot = c.req.query('sort') === 'hot'
+    const orderBy = hot ? 'reply_count DESC, w.id DESC' : 'w.id DESC'
+
+    const { results } = await c.env.DB.prepare(
+      `SELECT w.id, w.name, w.content, w.created_at, w.user_id,
+              w.avatar_snapshot IS NOT NULL AS has_avatar, u.account,
+              (SELECT COUNT(*) FROM wish_replies r WHERE r.wish_id = w.id) AS reply_count
+       FROM wishes w LEFT JOIN users u ON u.id = w.user_id
+       ORDER BY ${orderBy}
+       LIMIT ? OFFSET ?`,
+    )
+      .bind(limit, offset)
+      .all<{
+        id: number
+        name: string
+        content: string
+        created_at: string
+        user_id: number | null
+        has_avatar: number
+        account: string | null
+        reply_count: number
+      }>()
+
+    const replyMap = await loadReplies(c.env.DB, results.map((r) => r.id))
+
+    return c.json({
+      ok: true,
+      hasMore: results.length === limit,
+      wishes: results.map((r) => ({
+        id: r.id,
+        name: r.name,
+        content: r.content,
+        createdAt: r.created_at,
+        ownerId: r.user_id,
+        owner: r.account,
+        avatarUrl: r.has_avatar && r.user_id ? `/api/v1/wishes/${r.id}/avatar` : null,
+        replyCount: r.reply_count,
+        replies: replyMap.get(r.id) ?? [],
+      })),
+    })
+  }),
+)
+
+// 我发布的祝福：用户中心使用，不受分页影响
+wishes.get('/mine', requireAuth, async (c) => {
+  const { id: userId, account } = c.get('user')
 
   const { results } = await c.env.DB.prepare(
     `SELECT w.id, w.name, w.content, w.created_at, w.user_id,
-            w.avatar_snapshot IS NOT NULL AS has_avatar, u.account
-     FROM wishes w LEFT JOIN users u ON u.id = w.user_id
+            w.avatar_snapshot IS NOT NULL AS has_avatar
+     FROM wishes w
+     WHERE w.user_id = ?
      ORDER BY w.id DESC
-     LIMIT ? OFFSET ?`,
+     LIMIT 100`,
   )
-    .bind(limit, offset)
+    .bind(userId)
     .all<{
       id: number
       name: string
@@ -99,11 +137,9 @@ wishes.get('/', async (c) => {
       created_at: string
       user_id: number | null
       has_avatar: number
-      account: string | null
     }>()
 
   const replyMap = await loadReplies(c.env.DB, results.map((r) => r.id))
-
   return c.json({
     ok: true,
     wishes: results.map((r) => ({
@@ -112,9 +148,45 @@ wishes.get('/', async (c) => {
       content: r.content,
       createdAt: r.created_at,
       ownerId: r.user_id,
-      owner: r.account,
-      avatarUrl: r.has_avatar && r.user_id ? `/api/v1/wishes/${r.id}/avatar` : null,
+      owner: account,
+      avatarUrl: r.has_avatar ? `/api/v1/wishes/${r.id}/avatar` : null,
       replies: replyMap.get(r.id) ?? [],
+    })),
+  })
+})
+
+// 我发出的回复：用户中心「我的回复」页签使用
+wishes.get('/replies/mine', requireAuth, async (c) => {
+  const { id: userId } = c.get('user')
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT r.id, r.wish_id, r.content, r.created_at,
+            w.content AS wish_content, w.user_id AS wish_owner_id
+     FROM wish_replies r
+     JOIN wishes w ON w.id = r.wish_id
+     WHERE r.user_id = ?
+     ORDER BY r.id DESC
+     LIMIT 100`,
+  )
+    .bind(userId)
+    .all<{
+      id: number
+      wish_id: number
+      content: string
+      created_at: string
+      wish_content: string
+      wish_owner_id: number | null
+    }>()
+
+  return c.json({
+    ok: true,
+    replies: results.map((r) => ({
+      id: r.id,
+      wishId: r.wish_id,
+      content: r.content,
+      createdAt: r.created_at,
+      wishContent: r.wish_content,
+      wishOwnerId: r.wish_owner_id,
     })),
   })
 })

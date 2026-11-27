@@ -3,9 +3,12 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 // ElMessage：发布/删除的轻提示；ElMessageBox：删除前二次确认
 import { ElMessage, ElMessageBox } from 'element-plus'
+// 分享链接通过 ?wish=id 定位到具体祝福
+import { useRoute } from 'vue-router'
 // 祝福数据放全局 store，用户中心里增删改后这里实时同步
 import { useWishStore } from '@/stores/wish'
 import type { Wish } from '@/types'
+import type { WishSort } from '@/api/wish'
 // 接口错误：把服务端校验/权限提示原样展示
 import { ApiRequestError } from '@/api/http'
 // 登录账号：发布祝福时作为作者，不再手填昵称
@@ -17,11 +20,36 @@ import WishCard from '@/components/WishCard.vue'
 
 const wishStore = useWishStore()
 const user = useUserStore()
+const route = useRoute()
 
-// 进入页面拉取服务端祝福列表（游客也可读）
-onMounted(() => {
-  wishStore.load().catch(() => ElMessage.error('祝福加载失败，请稍后重试'))
+// 进入页面拉取服务端祝福列表（游客也可读），登录后同时拉取我的祝福
+onMounted(async () => {
+  await wishStore.load().catch(() => ElMessage.error('祝福加载失败，请稍后重试'))
+  if (user.isLoggedIn) wishStore.loadMine().catch(() => undefined)
+  focusSharedWish()
 })
+
+// 分享链接：?wish=id 时滚动并高亮对应祝福；目标不在首屏时自动往下加载
+const focusSharedWish = async () => {
+  const raw = route.query.wish
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
+  if (!Number.isInteger(id) || id <= 0) return
+  filter.value = 'latest'
+  highlightId.value = id
+  await nextTick()
+
+  let el: HTMLElement | null = null
+  for (let i = 0; i < 8; i += 1) {
+    el = listRef.value?.querySelector<HTMLElement>(`[data-wish-id="${id}"]`) ?? null
+    if (el || !wishStore.hasMore) break
+    await wishStore.loadMore().catch(() => undefined)
+    await nextTick()
+  }
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  window.setTimeout(() => {
+    if (highlightId.value === id) highlightId.value = null
+  }, 2400)
+}
 
 // 发布者展示名：优先昵称，其次账号
 const displayName = computed(() => user.profile.nickname || user.account)
@@ -36,14 +64,37 @@ const listRef = ref<HTMLElement>()
 // 刚发布的祝福 id：短暂高亮，帮助用户定位
 const highlightId = ref<number | null>(null)
 
-// 当前账号发布的祝福
-const myWishes = computed(() => wishStore.wishes.filter((wish) => wish.owner === user.account))
+// 当前账号发布的祝福：来自独立接口，不受公开列表分页影响
+const myWishes = computed(() => wishStore.myWishes)
 
 // 页签：数量实时跟随数据变化
 const tabs = computed(() => [
-  { key: 'latest' as const, label: `最新（${wishStore.wishes.length}）` },
+  { key: 'latest' as const, label: `全部（${wishStore.wishes.length}）` },
   { key: 'mine' as const, label: `我的（${myWishes.value.length}）` },
 ])
+
+// 排序方式：最新按发布时间，最热按回复数
+const sortOptions: { key: WishSort; label: string }[] = [
+  { key: 'latest', label: '最新' },
+  { key: 'hot', label: '最热' },
+]
+
+const changeSort = async (next: WishSort) => {
+  try {
+    await wishStore.setSort(next)
+  } catch {
+    ElMessage.error('排序切换失败，请稍后重试')
+  }
+}
+
+// 加载更多：只在「全部」页签展示
+const loadMore = async () => {
+  try {
+    await wishStore.loadMore()
+  } catch {
+    ElMessage.error('加载更多失败，请稍后重试')
+  }
+}
 
 // 列表筛选：我的 + 关键词搜索
 const filteredWishes = computed(() => {
@@ -120,7 +171,7 @@ const removeWish = async (wish: Wish) => {
 </script>
 
 <template>
-  <PageShell title="祝福许愿墙" subtitle="写下你的新年祝福，把温暖留在这里">
+  <PageShell title="祝福墙" subtitle="写下你的新年心愿，也看看大家的祝福">
     <!-- 标题栏右侧：祝福条数 -->
     <template #actions>
       <span
@@ -145,10 +196,13 @@ const removeWish = async (wish: Wish) => {
             maxlength="120"
             show-word-limit
             placeholder="写下你的新年祝福…"
+            @keydown.ctrl.enter.prevent="publishWish"
           />
           <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
             <p class="text-xs text-ink-400">
-              <template v-if="user.isLoggedIn">将以「{{ displayName }}」的身份发布</template>
+              <template v-if="user.isLoggedIn">
+                将以「{{ displayName }}」的身份发布 · Ctrl + Enter 快速发布
+              </template>
               <template v-else>
                 <RouterLink to="/login" class="text-brand-600">登录</RouterLink>
                 后即可发布祝福
@@ -163,19 +217,42 @@ const removeWish = async (wish: Wish) => {
     <!-- 筛选与搜索 -->
     <section class="mt-8">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-1 rounded-full bg-white p-1 ring-1 ring-black/5">
-          <button
-            v-for="tab in tabs"
-            :key="tab.key"
-            type="button"
-            class="cursor-pointer rounded-full px-3.5 py-1.5 text-sm transition"
-            :class="
-              filter === tab.key ? 'bg-brand-600 text-white' : 'text-ink-600 hover:text-brand-600'
-            "
-            @click="filter = tab.key"
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center gap-1 rounded-full bg-white p-1 ring-1 ring-black/5">
+            <button
+              v-for="tab in tabs"
+              :key="tab.key"
+              type="button"
+              class="cursor-pointer rounded-full px-3.5 py-1.5 text-sm transition"
+              :class="
+                filter === tab.key ? 'bg-brand-600 text-white' : 'text-ink-600 hover:text-brand-600'
+              "
+              @click="filter = tab.key"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
+
+          <!-- 排序：仅「全部」时可选最新 / 最热 -->
+          <div
+            v-if="filter === 'latest'"
+            class="flex items-center gap-1 rounded-full bg-white p-1 ring-1 ring-black/5"
           >
-            {{ tab.label }}
-          </button>
+            <button
+              v-for="option in sortOptions"
+              :key="option.key"
+              type="button"
+              class="cursor-pointer rounded-full px-3.5 py-1.5 text-sm transition"
+              :class="
+                wishStore.sort === option.key
+                  ? 'bg-gold-100 text-gold-700'
+                  : 'text-ink-600 hover:text-gold-600'
+              "
+              @click="changeSort(option.key)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
         </div>
         <el-input
           v-model="keyword"
@@ -185,11 +262,33 @@ const removeWish = async (wish: Wish) => {
         />
       </div>
 
-      <p class="mt-3 text-xs text-ink-400">最新发布的排在最前</p>
+      <p class="mt-3 text-xs text-ink-400">
+        {{
+          filter === 'mine'
+            ? '只显示你发布的祝福'
+            : wishStore.sort === 'hot'
+              ? '按回复数从多到少排列'
+              : '最新发布的排在最前'
+        }}
+      </p>
+
+      <!-- 首屏骨架屏：避免白屏跳动 -->
+      <div
+        v-if="wishStore.loading && !filteredWishes.length"
+        class="mt-4 columns-1 gap-4 sm:columns-2 lg:columns-3"
+      >
+        <div
+          v-for="i in 6"
+          :key="i"
+          class="mb-4 break-inside-avoid rounded-2xl bg-white p-5 ring-1 ring-black/5"
+        >
+          <el-skeleton animated :rows="3" />
+        </div>
+      </div>
 
       <!-- 瀑布流：统一白卡，靠内容长短形成错落感 -->
       <ul
-        v-if="filteredWishes.length"
+        v-else-if="filteredWishes.length"
         ref="listRef"
         class="mt-4 columns-1 gap-4 sm:columns-2 lg:columns-3"
       >
@@ -197,6 +296,7 @@ const removeWish = async (wish: Wish) => {
           v-for="wish in filteredWishes"
           :key="wish.id"
           :wish="wish"
+          :data-wish-id="wish.id"
           :can-manage="canManage(wish)"
           :can-reply="canReply(wish)"
           :account="user.account"
@@ -208,6 +308,22 @@ const removeWish = async (wish: Wish) => {
 
       <!-- 空状态：区分未登录、搜索无结果和没有数据 -->
       <EmptyState v-else class="mt-4" icon="ChatLineSquare" :text="emptyText" />
+
+      <!-- 加载更多：只在「全部」页签且还有数据时展示 -->
+      <div
+        v-if="filter === 'latest' && filteredWishes.length"
+        class="mt-2 flex justify-center"
+      >
+        <el-button
+          v-if="wishStore.hasMore"
+          round
+          :loading="wishStore.loadingMore"
+          @click="loadMore"
+        >
+          加载更多
+        </el-button>
+        <span v-else class="text-xs text-ink-400">没有更多祝福了</span>
+      </div>
     </section>
   </PageShell>
 </template>

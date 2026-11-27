@@ -52,8 +52,49 @@ const openLightbox = (photo: AlbumPhoto) => {
   lightboxVisible.value = true
 }
 
-// 选择图片后：校验类型和大小 → 压缩 → 存入 store
-const handleFileChange = async (uploadFile: UploadFile) => {
+// 上传队列：多选时串行压缩上传，进度条跟随当前文件
+const uploadQueue: File[] = []
+const uploading = ref(false)
+const uploadProgress = ref(0)
+let pumping = false
+
+const pump = async () => {
+  if (pumping) return
+  pumping = true
+  uploading.value = true
+  let uploaded = 0
+  try {
+    while (uploadQueue.length) {
+      const raw = uploadQueue.shift()
+      if (!raw) break
+      const blob = await compressImageToBlob(raw, { maxEdge: 1600, quality: 0.82 })
+      if (blob.size > 5 * 1024 * 1024) {
+        ElMessage.warning(`「${raw.name}」压缩后仍然过大，已跳过`)
+        continue
+      }
+      // 默认用文件名（去掉扩展名）作为描述；上传者由服务端记录
+      await album.addPhoto(
+        blob,
+        raw.name.replace(/\.[^.]+$/, ''),
+        'photo.webp',
+        (percent) => {
+          uploadProgress.value = percent
+        },
+      )
+      uploaded += 1
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '照片上传失败，请稍后重试')
+  } finally {
+    if (uploaded > 0) ElMessage.success(`已上传 ${uploaded} 张照片`)
+    uploading.value = false
+    uploadProgress.value = 0
+    pumping = false
+  }
+}
+
+// 选择图片后：校验类型和大小后进入上传队列
+const handleFileChange = (uploadFile: UploadFile) => {
   const raw = uploadFile.raw
   if (!raw) return
   if (!raw.type.startsWith('image/')) {
@@ -65,19 +106,8 @@ const handleFileChange = async (uploadFile: UploadFile) => {
     ElMessage.warning('图片大小不能超过 15MB')
     return
   }
-  try {
-    // 压缩为 JPEG Blob（最长边 1600px），直接上传服务端
-    const blob = await compressImageToBlob(raw, { maxEdge: 1600, quality: 0.82 })
-    if (blob.size > 5 * 1024 * 1024) {
-      ElMessage.warning('图片压缩后仍然过大，请换一张')
-      return
-    }
-    // 默认用文件名（去掉扩展名）作为描述；上传者由服务端记录
-    await album.addPhoto(blob, raw.name.replace(/\.[^.]+$/, ''), 'photo.jpg')
-    ElMessage.success('上传成功')
-  } catch (error) {
-    ElMessage.error(error instanceof ApiRequestError ? error.message : '照片上传失败，请稍后重试')
-  }
+  uploadQueue.push(raw)
+  void pump()
 }
 
 // 从灯箱打开编辑：先收起预览，避免弹窗叠在一起
@@ -157,10 +187,10 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
 </script>
 
 <template>
-  <PageShell variant="gradient" title="新年相册" subtitle="记录年味瞬间，点击照片可放大查看">
+  <PageShell variant="gradient" title="新年相册" subtitle="记录年味瞬间，点开照片可查看大图">
     <!-- 标题栏右侧：照片总数 -->
     <template #actions>
-      <span class="text-sm text-ink-500">共 {{ album.photos.length }} 张</span>
+      <span class="text-sm text-ink-500">共 {{ album.photos.length }} 张照片</span>
     </template>
 
     <!-- 相册公开浏览：未登录也能查看照片，上传/编辑/删除需登录 -->
@@ -186,10 +216,22 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
         >
           <button
             type="button"
-            class="flex aspect-square w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gold-200 bg-gold-50/70 text-gold-600 transition hover:border-gold-400 hover:bg-gold-50"
+            class="flex aspect-square w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gold-200 bg-gold-50/70 text-gold-600 transition hover:border-gold-400 hover:bg-gold-50 disabled:cursor-wait"
+            :disabled="uploading"
           >
-            <el-icon :size="28"><Upload /></el-icon>
-            <span class="text-sm">上传照片</span>
+            <template v-if="uploading">
+              <span class="text-sm">上传中 {{ uploadProgress }}%</span>
+              <el-progress
+                :percentage="uploadProgress"
+                :show-text="false"
+                :stroke-width="6"
+                class="w-24"
+              />
+            </template>
+            <template v-else>
+              <el-icon :size="28"><Upload /></el-icon>
+              <span class="text-sm">上传照片</span>
+            </template>
           </button>
         </el-upload>
         <RouterLink
@@ -206,7 +248,7 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
     <p v-if="!album.photos.length" class="mt-6 text-center text-sm text-ink-500">
       {{
         user.isLoggedIn
-          ? '还没有照片，点击「上传照片」添加第一张'
+          ? '还没有照片，点「上传照片」添加第一张'
           : '还没有照片，登录后可以上传第一张'
       }}
     </p>
