@@ -72,9 +72,7 @@ const initial = computed(() => displayName.value.slice(0, 1))
 // 只展示当前账号发布的祝福：来自独立接口，不受许愿墙分页影响
 const myWishes = computed(() => wishStore.myWishes)
 // 我的相册：只看本人上传的照片
-const myPhotos = computed(() =>
-  album.photos.filter((photo) => photo.owner === user.account),
-)
+const myPhotos = computed(() => album.photos.filter((photo) => photo.owner === user.account))
 
 // ---------- 个人资料 ----------
 const profileForm = reactive({
@@ -355,6 +353,44 @@ const logout = () => {
   user.logout()
   ElMessage.success('已退出登录')
 }
+
+// ---------- 注销账户 ----------
+const deleteDialogVisible = ref(false)
+const deletePassword = ref('')
+const deleteConfirm = ref('')
+const deleting = ref(false)
+
+const openDeleteAccount = () => {
+  deletePassword.value = ''
+  deleteConfirm.value = ''
+  deleteDialogVisible.value = true
+}
+
+const confirmDeleteAccount = async () => {
+  if (!deletePassword.value) {
+    ElMessage.warning('请输入当前密码')
+    return
+  }
+  if (deleteConfirm.value.trim() !== user.account) {
+    ElMessage.warning('请输入完整账号以确认注销')
+    return
+  }
+
+  deleting.value = true
+  try {
+    await user.deleteAccount(deletePassword.value, deleteConfirm.value.trim())
+    deleteDialogVisible.value = false
+    ElMessage.success('账号已注销，正在返回首页')
+    // 整页刷新，确保祝福、相册、聊天等本地缓存一并清空
+    setTimeout(() => {
+      window.location.href = '/'
+    }, 800)
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '注销失败，请稍后重试')
+  } finally {
+    deleting.value = false
+  }
+}
 </script>
 
 <template>
@@ -505,9 +541,7 @@ const logout = () => {
               </RouterLink>
             </article>
           </div>
-          <p v-else class="mt-10 text-center text-sm text-ink-400">
-            你还没有回复过别人的祝福
-          </p>
+          <p v-else class="mt-10 text-center text-sm text-ink-400">你还没有回复过别人的祝福</p>
         </el-tab-pane>
 
         <!-- 我的好友 -->
@@ -530,14 +564,15 @@ const logout = () => {
                 :value="chat.unreadByFriend(friend.id)"
                 :max="99"
               />
-              <RouterLink to="/chat" class="text-xs text-brand-600 no-underline hover:text-brand-700">
+              <RouterLink
+                to="/chat"
+                class="text-xs text-brand-600 no-underline hover:text-brand-700"
+              >
                 去聊天
               </RouterLink>
             </li>
           </ul>
-          <p v-else class="mt-10 text-center text-sm text-ink-400">
-            还没有好友，去聊天室添加吧
-          </p>
+          <p v-else class="mt-10 text-center text-sm text-ink-400">还没有好友，去聊天室添加吧</p>
         </el-tab-pane>
 
         <!-- 资料设置 -->
@@ -591,6 +626,19 @@ const logout = () => {
               </div>
             </div>
           </div>
+
+          <!-- 危险操作：注销后数据不可恢复 -->
+          <div class="mt-8 rounded-2xl border border-red-200 bg-red-50/60 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-sm font-semibold text-red-700">注销账户</p>
+                <p class="mt-1 text-xs leading-relaxed text-ink-500">
+                  永久删除账号资料、祝福、照片、好友与聊天记录，以及他人对你内容的回复和评论，无法恢复。
+                </p>
+              </div>
+              <el-button type="danger" plain @click="openDeleteAccount">注销账户</el-button>
+            </div>
+          </div>
         </el-tab-pane>
       </el-tabs>
     </section>
@@ -627,12 +675,7 @@ const logout = () => {
     </el-dialog>
 
     <!-- 头像裁剪预览：圆形取景，滑块缩放 -->
-    <el-dialog
-      v-model="avatarCropVisible"
-      title="调整头像"
-      width="360px"
-      @closed="resetAvatarCrop"
-    >
+    <el-dialog v-model="avatarCropVisible" title="调整头像" width="360px" @closed="resetAvatarCrop">
       <div class="flex flex-col items-center gap-4">
         <div class="h-60 w-60 overflow-hidden rounded-full bg-gold-50 ring-4 ring-gold-100">
           <img
@@ -650,6 +693,47 @@ const logout = () => {
         <el-button @click="avatarCropVisible = false">取消</el-button>
         <el-button type="primary" :loading="avatarSaving" @click="confirmAvatarCrop">
           保存头像
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 注销账户：密码与完整账号双重确认 -->
+    <el-dialog
+      v-model="deleteDialogVisible"
+      title="注销账户"
+      width="440px"
+      :close-on-click-modal="false"
+    >
+      <div class="space-y-4">
+        <div
+          class="rounded-xl border border-red-200 bg-red-50/70 p-3 text-xs leading-relaxed text-red-700"
+        >
+          注销后将永久删除当前账号的全部数据，包括他人对你祝福、照片的回复和评论，且无法恢复。请确认已备份需要保留的内容。
+        </div>
+        <div>
+          <label class="mb-1 block text-sm text-ink-600">当前密码</label>
+          <el-input
+            v-model="deletePassword"
+            type="password"
+            show-password
+            placeholder="请输入当前密码"
+          />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm text-ink-600">确认账号</label>
+          <el-input v-model="deleteConfirm" :placeholder="'请输入 ' + user.account" />
+          <p class="mt-1 text-xs text-ink-400">需与完整账号一致才能继续</p>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="deleteDialogVisible = false">取消</el-button>
+        <el-button
+          type="danger"
+          :loading="deleting"
+          :disabled="!deletePassword || deleteConfirm.trim() !== user.account"
+          @click="confirmDeleteAccount"
+        >
+          确认注销
         </el-button>
       </template>
     </el-dialog>

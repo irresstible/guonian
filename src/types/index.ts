@@ -10,6 +10,8 @@ export interface WishReply {
   author?: string
   // 回复者头像：没有则回退到昵称首字
   avatar?: string
+  // 回复附带的动图地址
+  image?: string
 }
 
 // 一条祝福
@@ -22,6 +24,16 @@ export interface Wish {
   owner?: string
   // 发布时的头像快照（DataURL），没有则回退到昵称首字
   avatar?: string
+  // 祝福附带的动图地址
+  image?: string
+  // 是否匿名发布：匿名祝福不展示发布者
+  isAnonymous?: boolean
+  // 当前登录用户是否就是发布者
+  mine?: boolean
+  // 表情回应：表情 -> 累计数量
+  reactionCounts?: Record<string, number>
+  // 当前用户已回应的表情
+  myReactions?: string[]
   // 该祝福下的回复，按时间正序
   replies: WishReply[]
 }
@@ -35,6 +47,21 @@ export interface AlbumPhoto {
   createdAt: string
   // 上传者账号：只有本人能编辑/删除；历史数据和演示照片没有该字段
   owner?: string
+  // 喜欢数与当前用户是否已喜欢
+  likeCount?: number
+  liked?: boolean
+  // 评论：按时间正序
+  comments?: PhotoComment[]
+}
+
+export interface PhotoComment {
+  id: number
+  name: string
+  content: string
+  time: string
+  // 评论者账号：用于判断本人能否删除
+  author?: string
+  avatar?: string
 }
 
 // 好友
@@ -44,6 +71,13 @@ export interface Friend {
   name: string
   // 好友账号：新好友才有，用于和注册账号一一对应
   account?: string
+}
+
+// 消息表情回应
+export interface ChatReaction {
+  emoji: string
+  count: number
+  mine: boolean
 }
 
 // 一条聊天消息
@@ -57,6 +91,8 @@ export interface ChatMessage {
   time: string
   // 消息日期（YYYY-MM-DD）：用于会话里的日期分隔线，旧消息可能没有
   date?: string
+  // 表情回应：双方都能添加
+  reactions?: ChatReaction[]
 }
 
 // 好友申请：全局共享，发送后需对方同意才会成为好友

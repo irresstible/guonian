@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import {
+  deleteAccount as deleteAccountRequest,
   fetchMe,
   loginAccount,
   logoutSession,
@@ -106,6 +107,12 @@ export const useUserStore = defineStore('user', () => {
     applySession(user)
   }
 
+  // 注销账户：服务端删除成功后立即清空本地登录态
+  const deleteAccount = async (password: string, confirm: string) => {
+    await deleteAccountRequest(password, confirm)
+    applySession(null)
+  }
+
   return {
     account,
     serverUser,
@@ -117,6 +124,7 @@ export const useUserStore = defineStore('user', () => {
     logout,
     saveProfile,
     uploadAvatar,
+    deleteAccount,
   }
 })
 

@@ -10,6 +10,8 @@ export interface Env {
   DB: D1Database
   // Durable Objects：聊天房间
   CHAT_ROOM: DurableObjectNamespace
+  // Durable Objects：全局实时广播中心
+  REALTIME: DurableObjectNamespace
   // 静态资源：构建后的前端文件，与 API 同域
   ASSETS: Fetcher
   // 环境标识：development / production

@@ -5,6 +5,7 @@ import auth from './routes/auth'
 import avatars from './routes/avatars'
 import chat from './routes/chat'
 import photos from './routes/photos'
+import realtime from './routes/realtime'
 import wishes from './routes/wishes'
 import { ChatRoom } from './durable/ChatRoom'
 
@@ -24,6 +25,7 @@ app.route('/api/v1/auth', auth)
 app.route('/api/v1/avatars', avatars)
 app.route('/api/v1/photos', photos)
 app.route('/api/v1', chat)
+app.route('/api/v1/realtime', realtime)
 app.route('/api/v1/wishes', wishes)
 
 // 未匹配路由：/api 下的请求返回 JSON 404，其余交给静态资源（SPA 回退到 index.html）
@@ -59,5 +61,6 @@ app.onError((err, c) => {
 
 // Durable Object 需要在入口文件导出，供运行时实例化
 export { ChatRoom }
+export { RealtimeHub } from './durable/RealtimeHub'
 
 export default app

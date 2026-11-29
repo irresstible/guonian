@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { globalIgnores } from 'eslint/config'
 import { defineConfigWithVueTs, vueTsConfigs } from '@vue/eslint-config-typescript'
 import pluginVue from 'eslint-plugin-vue'
@@ -20,7 +21,10 @@ export default defineConfigWithVueTs(
   ...pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
 
-  ...pluginOxlint.buildFromOxlintConfigFile('.oxlintrc.json'),
+  // 使用绝对路径：ESLint 扩展的工作目录是仓库根目录，相对路径会找不到配置
+  ...pluginOxlint.buildFromOxlintConfigFile(
+  fileURLToPath(new URL('./.oxlintrc.json', import.meta.url)),
+),
 
   skipFormatting,
 )

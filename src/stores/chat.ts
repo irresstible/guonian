@@ -6,8 +6,11 @@ import {
   fetchMessages,
   markChatRead,
   sendChatMessage,
+  toggleMessageReaction,
 } from '@/api/chat'
-import type { FriendOverviewDto, MessageDto } from '@/api/chat'
+import type { ChatReactionDto, FriendOverviewDto, MessageDto } from '@/api/chat'
+import { onRealtime, restartRealtime } from '@/realtime'
+import type { RealtimeEvent } from '@/realtime'
 import { useUserStore } from '@/stores/user'
 import type { ChatMessage, Friend } from '@/types'
 
@@ -51,6 +54,7 @@ export const useChatStore = defineStore('chat', () => {
         ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
         : dto.createdAt,
       date: valid ? dayKey(date) : undefined,
+      reactions: (dto.reactions ?? []).map((item) => ({ ...item })),
     }
   }
 
@@ -111,7 +115,8 @@ export const useChatStore = defineStore('chat', () => {
     await markRead(friendId)
   }
 
-  // 聊天页打开期间定时刷新：先更新好友概况，再按最后一条消息 id 增量拉取当前会话
+  // 聊天页打开期间定时刷新：更新好友概况并重拉当前会话
+  // 重拉而非增量，是为了同步对方对历史消息新增/取消的表情回应
   const refresh = async () => {
     if (!user.isLoggedIn || document.hidden) return
     await load(true)
@@ -119,23 +124,24 @@ export const useChatStore = defineStore('chat', () => {
     const friendId = activeFriendId.value
     if (!friendId || !messages.value[friendId]) return
     const friend = friends.value.find((item) => item.id === friendId)
-    const current = messages.value[friendId]
-    const since = current.reduce((max, item) => Math.max(max, item.id), 0)
-    const { messages: list } = await fetchMessages(friendId, since)
-    if (!list.length) return
+    const { messages: list } = await fetchMessages(friendId)
 
     messages.value = {
       ...messages.value,
-      [friendId]: [...current, ...list.map((item) => toChatMessage(item, friend?.account))],
+      [friendId]: list.map((item) => toChatMessage(item, friend?.account)),
     }
     await markRead(friendId)
   }
 
-  // 切换账号 / 退出登录：清空并重新加载
+  // 切换账号 / 退出登录：清空并重新加载；登录态变化后重连实时通道以携带新身份
+  let lastAccount: string | null = null
   watch(
     () => user.account,
     (account) => {
+      const changed = lastAccount !== null && lastAccount !== account
+      lastAccount = account
       reset()
+      if (changed) restartRealtime()
       if (account) load().catch(() => undefined)
     },
     { immediate: true },
@@ -204,6 +210,20 @@ export const useChatStore = defineStore('chat', () => {
     lastMessages.value = { ...lastMessages.value, [friend.id]: created }
   }
 
+  // 消息回应：服务端返回最新汇总，就地更新对应消息
+  const toggleReaction = async (messageId: number, emoji: string): Promise<void> => {
+    const friendId = activeFriendId.value
+    if (!friendId) return
+    const { reactions } = await toggleMessageReaction(messageId, emoji)
+    const list = messages.value[friendId] ?? []
+    messages.value = {
+      ...messages.value,
+      [friendId]: list.map((item) =>
+        item.id === messageId ? { ...item, reactions } : item,
+      ),
+    }
+  }
+
   // 删除好友：服务端双向解除关系并清理消息，成功后更新本地状态
   const removeFriend = async (friendId: number) => {
     await deleteFriend(friendId)
@@ -226,6 +246,84 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  // 实时事件：新消息、表情回应与好友关系变化直接更新本地状态
+  const handleRealtime = async (event: RealtimeEvent) => {
+    if (!user.isLoggedIn) return
+    const myId = user.serverUser?.id
+    if (!myId) return
+
+    // 重连成功后补齐断线期间漏掉的消息与未读
+    if (event.type === 'sync') {
+      await refresh().catch(() => undefined)
+      return
+    }
+
+    if (event.type === 'friend') {
+      await load(true).catch(() => undefined)
+      return
+    }
+
+    if (event.type !== 'chat') return
+    const data = event.data as
+      | {
+          message?: MessageDto
+          messageId?: number
+          reactions?: Record<string, ChatReactionDto[]>
+        }
+      | undefined
+
+    // 新消息：追加到已加载的会话，并同步预览、未读与已读进度
+    if (event.action === 'created' && data?.message) {
+      const dto = data.message
+      if (dto.senderId !== myId && dto.receiverId !== myId) return
+      const peerId = dto.senderId === myId ? dto.receiverId : dto.senderId
+      const peer = friends.value.find((friend) => friend.id === peerId)
+      const created = toChatMessage(dto, peer?.account)
+
+      const list = messages.value[peerId]
+      if (list && !list.some((item) => item.id === created.id)) {
+        messages.value = { ...messages.value, [peerId]: [...list, created] }
+      }
+      lastMessages.value = { ...lastMessages.value, [peerId]: created }
+
+      // 好友列表里还没有这个人（刚成为好友）：整体刷新
+      if (!peer) {
+        await load(true).catch(() => undefined)
+        return
+      }
+      if (dto.senderId !== myId && activeFriendId.value === peerId && !document.hidden) {
+        await markRead(peerId).catch(() => undefined)
+      } else if (dto.senderId !== myId) {
+        unreadMap.value = {
+          ...unreadMap.value,
+          [peerId]: (unreadMap.value[peerId] ?? 0) + 1,
+        }
+      }
+      return
+    }
+
+    // 表情回应：服务端按接收者分别算好 mine 标记，直接覆盖对应消息
+    const incoming = data?.reactions?.[String(myId)]
+    if (event.action === 'updated' && data?.messageId && incoming) {
+      const messageId = data.messageId
+      const reactions = incoming.map((item) => ({ ...item }))
+      for (const [friendId, list] of Object.entries(messages.value)) {
+        if (!list.some((item) => item.id === messageId)) continue
+        messages.value = {
+          ...messages.value,
+          [Number(friendId)]: list.map((item) =>
+            item.id === messageId ? { ...item, reactions } : item,
+          ),
+        }
+        break
+      }
+    }
+  }
+
+  onRealtime((event) => {
+    handleRealtime(event).catch(() => undefined)
+  })
+
   return {
     friends,
     activeFriendId,
@@ -243,6 +341,7 @@ export const useChatStore = defineStore('chat', () => {
     refresh,
     load,
     sendMessage,
+    toggleReaction,
   }
 })
 

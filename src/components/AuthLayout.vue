@@ -8,10 +8,12 @@ defineProps<{
 
 <template>
   <div
-    class="flex min-h-[calc(100vh-4rem)] items-center justify-center bg-cover bg-center px-4 py-10 sm:justify-start"
+    class="flex min-h-[calc(100vh-4rem)] items-center justify-center bg-cover bg-center px-4 pt-8 pb-20 sm:justify-start sm:pt-10 sm:pb-24 supports-[height:100dvh]:min-h-[calc(100dvh-4rem)] xl:pb-10"
     :style="{ backgroundImage: `url(${background})` }"
   >
-    <div class="w-full max-w-sm rounded-3xl bg-white/55 px-8 py-10 shadow-xl backdrop-blur">
+    <div
+      class="w-full max-w-sm rounded-3xl bg-white/55 px-5 py-8 shadow-xl backdrop-blur sm:px-8 sm:py-10"
+    >
       <slot name="title" />
       <slot name="subtitle" />
       <slot />

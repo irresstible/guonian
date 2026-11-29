@@ -23,3 +23,13 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   c.set('user', { id: Number(payload.sub), account: payload.account })
   await next()
 })
+
+// 可选登录：有有效令牌时注入当前用户，游客请求继续放行（用于返回个性化的公开列表）
+export const optionalAuth = createMiddleware<AppEnv>(async (c, next) => {
+  const token = readAccessToken(c)
+  if (token) {
+    const payload = await verifyAccessToken(token, getJwtSecret(c.env))
+    if (payload) c.set('user', { id: Number(payload.sub), account: payload.account })
+  }
+  await next()
+})

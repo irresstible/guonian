@@ -2,11 +2,14 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { AppEnv } from '../lib/env'
 import { ApiError } from '../lib/errors'
+import { broadcast } from '../lib/realtime'
 import { requireAuth } from '../middleware/auth'
 
 const chat = new Hono<AppEnv>()
 
 const MAX_MESSAGE_LENGTH = 500
+// 可用的消息回应，与前端保持一致
+const REACTION_EMOJIS = ['❤️', '🎉', '👍', '🔥']
 
 interface FriendRow {
   id: number
@@ -36,6 +39,19 @@ interface RequestRow {
   to_user_id: number
   to_account: string
   created_at: string
+}
+
+interface ReactionSummary {
+  emoji: string
+  count: number
+  mine: boolean
+}
+
+interface ReactionRow {
+  message_id: number
+  emoji: string
+  count: number
+  mine: number
 }
 
 // 好友列表：一次查询取出未读数与最后一条消息，避免逐个好友查询造成 N+1
@@ -86,6 +102,54 @@ chat.get('/friends', requireAuth, async (c) => {
   return c.json({ ok: true, friends })
 })
 
+// 好友资料卡：仅好友可见，返回签名、成为好友时间与公开内容数量
+chat.get('/friends/:friendId/profile', requireAuth, async (c) => {
+  const { id: userId } = c.get('user')
+  const friendId = parseId(c.req.param('friendId'))
+
+  const row = await c.env.DB.prepare(
+    `SELECT u.id, u.account, u.created_at AS joined_at,
+            COALESCE(p.nickname, u.account) AS name,
+            p.signature, p.avatar_bytes IS NOT NULL AS has_avatar,
+            f.created_at AS friend_since,
+            (SELECT COUNT(*) FROM wishes w WHERE w.user_id = u.id) AS wish_count,
+            (SELECT COUNT(*) FROM photos ph WHERE ph.owner_id = u.id) AS photo_count
+     FROM friendships f
+     JOIN users u ON u.id = f.friend_id
+     LEFT JOIN profiles p ON p.user_id = f.friend_id
+     WHERE f.user_id = ? AND f.friend_id = ?`,
+  )
+    .bind(userId, friendId)
+    .first<{
+      id: number
+      account: string
+      joined_at: string
+      name: string
+      signature: string | null
+      has_avatar: number
+      friend_since: string
+      wish_count: number
+      photo_count: number
+    }>()
+
+  if (!row) throw new ApiError(404, 'FRIEND_NOT_FOUND', '好友关系不存在')
+
+  return c.json({
+    ok: true,
+    profile: {
+      id: row.id,
+      account: row.account,
+      name: row.name,
+      signature: row.signature ?? '',
+      avatarUrl: row.has_avatar ? `/api/v1/avatars/${row.id}` : null,
+      friendSince: row.friend_since,
+      joinedAt: row.joined_at,
+      wishCount: row.wish_count ?? 0,
+      photoCount: row.photo_count ?? 0,
+    },
+  })
+})
+
 // 删除好友：双向解除关系，并清理双方消息与已读进度
 chat.delete('/friends/:friendId', requireAuth, async (c) => {
   const { id: userId } = c.get('user')
@@ -106,6 +170,12 @@ chat.delete('/friends/:friendId', requireAuth, async (c) => {
       friendId,
       userId,
     ),
+    c.env.DB.prepare(
+      `DELETE FROM message_reactions WHERE message_id IN (
+         SELECT id FROM messages
+         WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+       )`,
+    ).bind(userId, friendId, friendId, userId),
     c.env.DB.prepare('DELETE FROM messages WHERE sender_id = ? AND receiver_id = ?').bind(
       userId,
       friendId,
@@ -119,6 +189,7 @@ chat.delete('/friends/:friendId', requireAuth, async (c) => {
     ).bind(userId, friendId, friendId, userId),
   ])
 
+  broadcast(c, { type: 'friend', action: 'deleted', actor: userId, userIds: [friendId] })
   return c.json({ ok: true })
 })
 
@@ -158,7 +229,15 @@ chat.get('/friends/:friendId/messages', requireAuth, async (c) => {
           .bind(userId, friendId, friendId, userId, since)
           .all<MessageRow>()
 
-  return c.json({ ok: true, messages: results.map(toMessageDto) })
+  const reactionMap = await loadReactions(
+    c.env.DB,
+    results.map((row) => row.id),
+    userId,
+  )
+  return c.json({
+    ok: true,
+    messages: results.map((row) => toMessageDto(row, reactionMap.get(row.id) ?? [])),
+  })
 })
 
 // 发送消息：只有好友之间可以发送
@@ -180,7 +259,72 @@ chat.post('/friends/:friendId/messages', requireAuth, async (c) => {
     .first<MessageRow>()
 
   if (!row) throw new ApiError(500, 'INTERNAL', '消息发送失败')
+  broadcast(c, {
+    type: 'chat',
+    action: 'created',
+    actor: userId,
+    userIds: [userId, friendId],
+    data: { message: toMessageDto(row) },
+  })
   return c.json({ ok: true, message: toMessageDto(row), senderAccount: account }, 201)
+})
+
+// 消息回应：会话双方都能添加/取消表情，响应返回该消息的最新汇总
+chat.post('/messages/:messageId/reactions', requireAuth, async (c) => {
+  const { id: userId } = c.get('user')
+  const messageId = parseId(c.req.param('messageId'))
+  const emoji = await readEmoji(c)
+
+  const message = await c.env.DB.prepare(
+    'SELECT sender_id, receiver_id FROM messages WHERE id = ?',
+  )
+    .bind(messageId)
+    .first<{ sender_id: number; receiver_id: number }>()
+
+  if (!message) throw new ApiError(404, 'MESSAGE_NOT_FOUND', '消息不存在')
+  if (message.sender_id !== userId && message.receiver_id !== userId) {
+    throw new ApiError(403, 'FORBIDDEN', '无权回应这条消息')
+  }
+
+  const existing = await c.env.DB.prepare(
+    'SELECT 1 FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?',
+  )
+    .bind(messageId, userId, emoji)
+    .first()
+
+  if (existing) {
+    await c.env.DB.prepare(
+      'DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?',
+    )
+      .bind(messageId, userId, emoji)
+      .run()
+  } else {
+    await c.env.DB.prepare(
+      'INSERT INTO message_reactions (message_id, user_id, emoji) VALUES (?, ?, ?)',
+    )
+      .bind(messageId, userId, emoji)
+      .run()
+  }
+
+  const reactionMap = await loadReactions(c.env.DB, [messageId], userId)
+  // mine 标记因人而异：分别计算会话双方的最新汇总再推送
+  const otherId = message.sender_id === userId ? message.receiver_id : message.sender_id
+  const otherReactions =
+    (await loadReactions(c.env.DB, [messageId], otherId)).get(messageId) ?? []
+  broadcast(c, {
+    type: 'chat',
+    action: 'updated',
+    actor: userId,
+    userIds: [userId, otherId],
+    data: {
+      messageId,
+      reactions: {
+        [userId]: reactionMap.get(messageId) ?? [],
+        [otherId]: otherReactions,
+      },
+    },
+  })
+  return c.json({ ok: true, reactions: reactionMap.get(messageId) ?? [] })
 })
 
 // 更新会话已读位置：只允许推进，不允许回退
@@ -270,6 +414,7 @@ chat.post('/friend-requests', requireAuth, async (c) => {
       .first<{ id: number; from_user_id: number; to_user_id: number; created_at: string }>()
 
     if (!row) throw new ApiError(500, 'INTERNAL', '好友申请发送失败')
+    broadcast(c, { type: 'friend', action: 'created', actor: userId, userIds: [user.id] })
     return c.json(
       {
         ok: true,
@@ -326,6 +471,12 @@ chat.post('/friend-requests/:id/accept', requireAuth, async (c) => {
     .bind(request.from_user_id)
     .first<{ id: number; account: string; name: string }>()
 
+  broadcast(c, {
+    type: 'friend',
+    action: 'updated',
+    actor: userId,
+    userIds: [userId, request.from_user_id],
+  })
   return c.json({ ok: true, friend })
 })
 
@@ -347,14 +498,45 @@ chat.post('/friend-requests/:id/reject', requireAuth, async (c) => {
   return c.json({ ok: true })
 })
 
-function toMessageDto(row: MessageRow) {
+function toMessageDto(row: MessageRow, reactions: ReactionSummary[] = []) {
   return {
     id: row.id,
     senderId: row.sender_id,
     receiverId: row.receiver_id,
     content: row.content,
     createdAt: row.created_at,
+    reactions,
   }
+}
+
+// 批量读取消息回应，返回每条消息的表情、数量与本人是否已回应
+async function loadReactions(
+  db: D1Database,
+  messageIds: number[],
+  viewerId: number,
+): Promise<Map<number, ReactionSummary[]>> {
+  const map = new Map<number, ReactionSummary[]>()
+  if (messageIds.length === 0) return map
+
+  const placeholders = messageIds.map(() => '?').join(', ')
+  const { results } = await db
+    .prepare(
+      `SELECT message_id, emoji, COUNT(*) AS count,
+              MAX(CASE WHEN user_id = ? THEN 1 ELSE 0 END) AS mine
+       FROM message_reactions
+       WHERE message_id IN (${placeholders})
+       GROUP BY message_id, emoji
+       ORDER BY emoji`,
+    )
+    .bind(viewerId, ...messageIds)
+    .all<ReactionRow>()
+
+  for (const r of results) {
+    const list = map.get(r.message_id) ?? []
+    list.push({ emoji: r.emoji, count: r.count, mine: Boolean(r.mine) })
+    map.set(r.message_id, list)
+  }
+  return map
 }
 
 function toRequestDto(row: RequestRow) {
@@ -417,6 +599,15 @@ async function readContent(c: Context<AppEnv>): Promise<string> {
     })
   }
   return trimmed
+}
+
+async function readEmoji(c: Context<AppEnv>): Promise<string> {
+  const body = await readJson(c)
+  const emoji = body.emoji
+  if (typeof emoji !== 'string' || !REACTION_EMOJIS.includes(emoji)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '不支持的表情回应', { field: 'emoji' })
+  }
+  return emoji
 }
 
 async function readLastMessageId(c: Context<AppEnv>): Promise<number> {

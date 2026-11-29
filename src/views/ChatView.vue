@@ -10,21 +10,55 @@ import type { ChatMessage } from '@/types'
 // 好友申请：服务端存储，发送后需对方同意
 import {
   acceptFriendRequest as acceptFriendRequestApi,
+  fetchFriendProfile,
   fetchFriendRequests,
   rejectFriendRequest as rejectFriendRequestApi,
   sendFriendRequest as sendFriendRequestApi,
 } from '@/api/chat'
-import type { FriendRequestDto } from '@/api/chat'
+import type { FriendProfileDto, FriendRequestDto } from '@/api/chat'
 // 接口错误：展示服务端返回的具体原因
 import { ApiRequestError } from '@/api/http'
+// 实时事件：好友申请/好友关系变化时立即刷新
+import { onRealtime } from '@/realtime'
 // 公共页面外框（含标题）
 import PageShell from '@/components/PageShell.vue'
+// 表情库：复用到聊天输入框
+import EmojiPicker from '@/components/EmojiPicker.vue'
 
 const chat = useChatStore()
 const user = useUserStore()
 
 // 聊天输入框
 const draft = ref('')
+// 每个好友保留未发送草稿，切换会话时自动恢复
+const drafts = ref<Record<number, string>>({})
+// 快捷祝福弹层与消息回应提交状态
+const phraseVisible = ref(false)
+const reactionBusy = ref(false)
+
+// 好友资料卡
+const profileVisible = ref(false)
+const profileLoading = ref(false)
+const friendProfile = ref<FriendProfileDto | null>(null)
+let profileRequestId = 0
+
+// 快捷祝福语：点一下追加到输入框
+const QUICK_PHRASES = [
+  '新年快乐！',
+  '万事顺意，平安喜乐',
+  '除夕快乐，一起吃饺子呀',
+  '新的一年一起加油',
+]
+// 与后端保持一致的可回应表情
+const REACTION_EMOJIS = ['❤️', '🎉', '👍', '🔥']
+
+watch(
+  () => chat.activeFriendId,
+  (next, prev) => {
+    if (prev !== null) drafts.value[prev] = draft.value
+    draft.value = next !== null ? (drafts.value[next] ?? '') : ''
+  },
+)
 // 消息列表 DOM，用于滚动到底部
 const messageListRef = ref<HTMLElement>()
 // 移动端：false 显示会话列表，true 显示聊天面板
@@ -37,8 +71,10 @@ const newFriendName = ref('')
 // 好友申请：服务端按当前账号返回待处理列表
 const requests = ref<FriendRequestDto[]>([])
 const requestVisible = ref(false)
-// 轮询定时器：聊天页打开期间定期刷新消息与未读
+// 轮询定时器：实时通道之外的兜底同步
 let syncTimer: number | undefined
+// 实时事件退订函数
+let stopRealtime: (() => void) | undefined
 // 当前账号收到的待处理申请
 const incomingRequests = computed(() => requests.value.filter((item) => item.to === user.account))
 
@@ -152,7 +188,7 @@ const handleVisibility = () => {
   if (!document.hidden) syncNow()
 }
 
-// 进入页面：桌面端直接显示会话并标记已读；打开期间每 10 秒增量同步一次
+// 进入页面：桌面端直接显示会话并标记已读；实时推送为主，30 秒轮询兜底
 onMounted(async () => {
   const isDesktop = window.matchMedia('(min-width: 768px)').matches
   showChat.value = isDesktop
@@ -161,13 +197,18 @@ onMounted(async () => {
   if (isDesktop && chat.activeFriendId) await chat.selectFriend(chat.activeFriendId)
   await loadRequests()
   scrollToBottom()
-  syncTimer = window.setInterval(syncNow, 10000)
+  syncTimer = window.setInterval(syncNow, 30000)
   document.addEventListener('visibilitychange', handleVisibility)
+  // 好友申请/好友关系变化：实时刷新申请列表
+  stopRealtime = onRealtime((event) => {
+    if (event.type === 'friend') loadRequests()
+  })
 })
 
-// 离开页面停止轮询
+// 离开页面停止轮询与实时订阅
 onUnmounted(() => {
   if (syncTimer) window.clearInterval(syncTimer)
+  stopRealtime?.()
   document.removeEventListener('visibilitychange', handleVisibility)
 })
 
@@ -183,6 +224,57 @@ const selectFriend = async (id: number) => {
   scrollToBottom()
 }
 
+// 好友资料卡：仅好友关系可读取，服务端会再次校验
+const openFriendProfile = async () => {
+  const friend = chat.activeFriend
+  if (!friend) return
+
+  const requestId = ++profileRequestId
+  profileVisible.value = true
+  profileLoading.value = true
+  friendProfile.value = null
+  try {
+    const { profile } = await fetchFriendProfile(friend.id)
+    if (requestId === profileRequestId) friendProfile.value = profile
+  } catch (error) {
+    if (requestId === profileRequestId) {
+      profileVisible.value = false
+      ElMessage.error(error instanceof ApiRequestError ? error.message : '资料加载失败，请稍后重试')
+    }
+  } finally {
+    if (requestId === profileRequestId) profileLoading.value = false
+  }
+}
+
+// 手机号账号中间四位打码，避免资料卡直接暴露完整号码
+const maskedAccount = computed(() => {
+  const account = friendProfile.value?.account ?? ''
+  return /^\d{11}$/.test(account) ? `${account.slice(0, 3)}****${account.slice(7)}` : account
+})
+
+// 成为好友天数：按自然日计算，当天算 1 天
+const friendDays = computed(() => {
+  const since = friendProfile.value?.friendSince
+  if (!since) return 0
+  const time = new Date(since).getTime()
+  if (Number.isNaN(time)) return 0
+  return Math.max(1, Math.floor((Date.now() - time) / 86_400_000) + 1)
+})
+
+const formatProfileDate = (iso: string) => {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`
+}
+
+// 切换会话时关闭资料卡，避免显示上一个好友的信息
+watch(
+  () => chat.activeFriendId,
+  () => {
+    profileVisible.value = false
+  },
+)
+
 // 发送消息：Enter 发送，Shift+Enter 换行
 const send = async () => {
   const text = draft.value.trim()
@@ -194,6 +286,7 @@ const send = async () => {
     return
   }
   draft.value = ''
+  if (chat.activeFriendId !== null) delete drafts.value[chat.activeFriendId]
   scrollToBottom()
 }
 
@@ -203,6 +296,32 @@ const handleEnter = (event: Event | KeyboardEvent) => {
   if (event.shiftKey || event.isComposing || event.keyCode === 229) return
   event.preventDefault()
   send()
+}
+
+// 插入表情：追加到输入框末尾，超过上限则忽略
+const appendEmoji = (emoji: string) => {
+  if (draft.value.length + emoji.length > 500) return
+  draft.value += emoji
+}
+
+// 快捷祝福：追加后关闭弹层
+const appendPhrase = (phrase: string) => {
+  if (draft.value.length + phrase.length > 500) return
+  draft.value += phrase
+  phraseVisible.value = false
+}
+
+// 消息回应：双方都能添加/取消
+const toggleReaction = async (message: ChatMessage, emoji: string) => {
+  if (reactionBusy.value) return
+  reactionBusy.value = true
+  try {
+    await chat.toggleReaction(message.id, emoji)
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '操作失败，请稍后重试')
+  } finally {
+    reactionBusy.value = false
+  }
 }
 
 // 删除当前好友：连带聊天记录一起清理，移动端删除后回到列表
@@ -387,14 +506,19 @@ const rejectRequest = async (request: FriendRequestDto) => {
             >
               ‹
             </button>
-            <div class="min-w-0">
-              <p class="truncate text-sm font-medium text-ink-800">
+            <button
+              type="button"
+              class="group min-w-0 cursor-pointer rounded-lg px-1 py-0.5 text-left transition hover:bg-brand-50 disabled:cursor-default disabled:hover:bg-transparent"
+              :disabled="!chat.activeFriend"
+              @click="openFriendProfile"
+            >
+              <p class="truncate text-sm font-medium text-ink-800 group-hover:text-brand-600">
                 {{ chat.activeFriend?.name ?? '选择一个好友' }}
               </p>
               <p class="text-[11px] text-ink-400">
-                {{ chat.activeFriend ? '消息实时同步' : '选择一个好友开始聊天' }}
+                {{ chat.activeFriend ? '点击查看资料卡片' : '选择一个好友开始聊天' }}
               </p>
-            </div>
+            </button>
 
             <!-- 删除好友：放在会话标题栏，避免误触，移动端也可用 -->
             <el-button
@@ -448,6 +572,50 @@ const rejectRequest = async (request: FriendRequestDto) => {
                     >
                       {{ message.content }}
                     </div>
+                    <!-- 表情回应：点击已回应可取消 -->
+                    <div
+                      class="mt-1 flex flex-wrap items-center gap-1"
+                      :class="chat.isMine(message) ? 'justify-end' : 'justify-start'"
+                    >
+                      <button
+                        v-for="reaction in message.reactions ?? []"
+                        :key="reaction.emoji"
+                        type="button"
+                        class="flex cursor-pointer items-center gap-0.5 rounded-full bg-white px-1.5 py-0.5 text-[11px] ring-1 transition"
+                        :class="
+                          reaction.mine
+                            ? 'text-brand-600 ring-brand-300'
+                            : 'text-ink-500 ring-black/5'
+                        "
+                        :title="reaction.mine ? '取消回应' : '回应'"
+                        @click="toggleReaction(message, reaction.emoji)"
+                      >
+                        <span>{{ reaction.emoji }}</span>
+                        <span v-if="reaction.count">{{ reaction.count }}</span>
+                      </button>
+                      <el-popover placement="top" trigger="click" :width="140">
+                        <template #reference>
+                          <button
+                            type="button"
+                            class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white text-xs text-ink-400 ring-1 ring-black/5 transition hover:text-ink-700"
+                            title="添加回应"
+                          >
+                            ＋
+                          </button>
+                        </template>
+                        <div class="flex justify-around">
+                          <button
+                            v-for="emoji in REACTION_EMOJIS"
+                            :key="emoji"
+                            type="button"
+                            class="cursor-pointer text-lg transition hover:scale-110"
+                            @click="toggleReaction(message, emoji)"
+                          >
+                            {{ emoji }}
+                          </button>
+                        </div>
+                      </el-popover>
+                    </div>
                     <span class="mt-1 block text-[11px] text-ink-400">{{ message.time }}</span>
                   </div>
                 </div>
@@ -455,18 +623,51 @@ const rejectRequest = async (request: FriendRequestDto) => {
             </template>
           </div>
 
-          <!-- 输入区 -->
+          <!-- 输入区：支持表情、快捷祝福与按好友保留草稿 -->
           <div class="flex items-end gap-2 border-t border-line px-4 py-3">
-            <el-input
-              v-model="draft"
-              type="textarea"
-              :autosize="{ minRows: 1, maxRows: 4 }"
-              resize="none"
-              placeholder="输入消息，Enter 发送，Shift+Enter 换行"
-              :disabled="!chat.activeFriend"
-              @keydown.enter="handleEnter"
-            />
-            <el-button type="primary" :disabled="!chat.activeFriend" @click="send">
+            <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <el-input
+                v-model="draft"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 4 }"
+                resize="none"
+                maxlength="500"
+                placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+                :disabled="!chat.activeFriend"
+                @keydown.enter="handleEnter"
+              />
+              <div class="flex items-center gap-1">
+                <EmojiPicker small @select="appendEmoji" />
+                <el-popover
+                  v-model:visible="phraseVisible"
+                  placement="top-start"
+                  trigger="click"
+                  :width="220"
+                >
+                  <template #reference>
+                    <button
+                      type="button"
+                      class="cursor-pointer rounded-full px-2 py-0.5 text-xs text-ink-500 transition hover:bg-brand-50 hover:text-brand-600"
+                      :disabled="!chat.activeFriend"
+                    >
+                      快捷祝福
+                    </button>
+                  </template>
+                  <div class="flex flex-col gap-1">
+                    <button
+                      v-for="phrase in QUICK_PHRASES"
+                      :key="phrase"
+                      type="button"
+                      class="cursor-pointer rounded-lg px-2 py-1 text-left text-sm text-ink-700 transition hover:bg-brand-50"
+                      @click="appendPhrase(phrase)"
+                    >
+                      {{ phrase }}
+                    </button>
+                  </div>
+                </el-popover>
+              </div>
+            </div>
+            <el-button type="primary" :disabled="!chat.activeFriend || !draft.trim()" @click="send">
               发送
             </el-button>
           </div>
@@ -486,6 +687,74 @@ const rejectRequest = async (request: FriendRequestDto) => {
       <template #footer>
         <el-button @click="addFriendVisible = false">取消</el-button>
         <el-button type="primary" @click="confirmAddFriend">发送申请</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 好友资料卡 -->
+    <el-dialog v-model="profileVisible" title="个人资料" width="min(400px, 92vw)">
+      <div v-if="profileLoading" class="flex min-h-64 flex-col items-center justify-center gap-2">
+        <span
+          class="h-6 w-6 animate-spin rounded-full border-2 border-brand-200 border-t-brand-600"
+        ></span>
+        <span class="text-xs text-ink-400">加载资料中...</span>
+      </div>
+      <template v-else-if="friendProfile">
+        <div class="profile-banner relative h-28 overflow-hidden rounded-2xl">
+          <span class="absolute -right-2 -bottom-7 select-none font-serif text-7xl text-white/10">
+            友
+          </span>
+        </div>
+        <div class="relative -mt-10 flex items-end gap-3 px-4">
+          <el-avatar
+            :size="72"
+            :src="friendProfile.avatarUrl || undefined"
+            :alt="friendProfile.name"
+            class="shadow-lg ring-4 ring-white"
+          >
+            {{ friendProfile.name.slice(0, 1) }}
+          </el-avatar>
+          <div class="min-w-0 pb-1">
+            <p class="truncate text-lg font-semibold text-ink-900">{{ friendProfile.name }}</p>
+            <p class="mt-0.5 text-xs text-ink-400">账号 {{ maskedAccount }}</p>
+          </div>
+        </div>
+
+        <p class="mt-3 px-1 text-sm leading-relaxed text-ink-600">
+          {{ friendProfile.signature || '这个人很神秘，还没有留下签名。' }}
+        </p>
+
+        <div class="mt-5 grid grid-cols-3 gap-2">
+          <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
+            <span class="text-lg font-bold tabular-nums text-brand-600">{{ friendDays }}</span>
+            <span class="mt-0.5 text-[10px] text-ink-400">好友天数</span>
+          </div>
+          <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
+            <span class="text-lg font-bold tabular-nums text-brand-600">
+              {{ friendProfile.wishCount }}
+            </span>
+            <span class="mt-0.5 text-[10px] text-ink-400">祝福</span>
+          </div>
+          <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
+            <span class="text-lg font-bold tabular-nums text-brand-600">
+              {{ friendProfile.photoCount }}
+            </span>
+            <span class="mt-0.5 text-[10px] text-ink-400">照片</span>
+          </div>
+        </div>
+
+        <dl class="mt-4 space-y-2 rounded-xl bg-canvas px-4 py-3 text-xs">
+          <div class="flex items-center justify-between gap-4">
+            <dt class="text-ink-400">成为好友</dt>
+            <dd class="text-ink-600">{{ formatProfileDate(friendProfile.friendSince) }}</dd>
+          </div>
+          <div class="flex items-center justify-between gap-4">
+            <dt class="text-ink-400">加入时间</dt>
+            <dd class="text-ink-600">{{ formatProfileDate(friendProfile.joinedAt) }}</dd>
+          </div>
+        </dl>
+      </template>
+      <template #footer>
+        <el-button @click="profileVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -516,3 +785,13 @@ const rejectRequest = async (request: FriendRequestDto) => {
     </el-dialog>
   </PageShell>
 </template>
+
+<style scoped>
+/* 资料卡头图：品牌红到暖金的渐变，点缀两团柔光 */
+.profile-banner {
+  background:
+    radial-gradient(circle at 18% 18%, rgba(255, 255, 255, 0.32), transparent 42%),
+    radial-gradient(circle at 82% 8%, rgba(253, 230, 138, 0.55), transparent 46%),
+    linear-gradient(135deg, #be123c, #e11d48 55%, #f59e0b);
+}
+</style>

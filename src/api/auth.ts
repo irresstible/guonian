@@ -67,7 +67,8 @@ export const fetchMe = (): Promise<SessionResponse> => apiRequest<SessionRespons
 export const updateAccount = (patch: {
   nickname?: string
   signature?: string
-}): Promise<SessionResponse> => apiRequest<SessionResponse>('/auth/me', { method: 'PATCH', body: patch })
+}): Promise<SessionResponse> =>
+  apiRequest<SessionResponse>('/auth/me', { method: 'PATCH', body: patch })
 
 // 上传头像：后端存 R2 并返回新的 avatarUrl
 export const uploadAvatar = (file: Blob, filename = 'avatar.jpg'): Promise<SessionResponse> => {
@@ -78,6 +79,13 @@ export const uploadAvatar = (file: Blob, filename = 'avatar.jpg'): Promise<Sessi
 
 export const logoutSession = (): Promise<{ ok: true }> =>
   apiRequest<{ ok: true }>('/auth/logout', { method: 'POST' })
+
+// 注销账户：密码 + 完整账号双重确认，服务端删除账号及全部关联数据
+export const deleteAccount = (password: string, confirm: string): Promise<{ ok: true }> =>
+  apiRequest<{ ok: true }>('/auth/me', {
+    method: 'DELETE',
+    body: { password, confirm },
+  })
 
 // 找回密码：服务端生成验证码并写入 D1，接口不返回明文
 export const sendPasswordCode = (

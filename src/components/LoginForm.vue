@@ -118,7 +118,7 @@ const handleSubmit = async () => {
     label-position="left"
     label-width="72px"
     hide-required-asterisk
-    class="mt-10"
+    class="mt-6 sm:mt-10"
     @submit.prevent="handleSubmit"
   >
     <el-form-item label="账号" prop="account" class="mb-4!">
@@ -154,7 +154,7 @@ const handleSubmit = async () => {
     </el-form-item>
 
     <!-- 底部：居中按钮 -->
-    <div class="mt-16 flex justify-center">
+    <div class="mt-10 flex justify-center sm:mt-16">
       <el-button
         type="primary"
         size="large"

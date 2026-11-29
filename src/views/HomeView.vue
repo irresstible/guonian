@@ -53,7 +53,7 @@
     <!-- 数据概览：祝福、照片与好友数量 -->
     <section class="mt-8 grid grid-cols-3 gap-3">
       <div class="rounded-2xl bg-white p-4 text-center shadow-sm ring-1 ring-black/5">
-        <p class="text-2xl font-semibold text-brand-600">{{ wishStore.wishes.length }}</p>
+        <p class="text-2xl font-semibold text-brand-600">{{ wishStore.total }}</p>
         <p class="mt-1 text-xs text-ink-500">祝福</p>
       </div>
       <div class="rounded-2xl bg-white p-4 text-center shadow-sm ring-1 ring-black/5">

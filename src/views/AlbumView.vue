@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 // ElMessage：轻提示；ElMessageBox：删除前二次确认
 import { ElMessage, ElMessageBox } from 'element-plus'
 // UploadFile：el-upload 回调参数类型
@@ -20,6 +20,30 @@ import PhotoLightbox from '@/components/PhotoLightbox.vue'
 
 const user = useUserStore()
 const album = useAlbumStore()
+
+// 相册分页：按页切片展示，用户中心「我的相册」仍使用完整列表
+// 每页 11 张，加上上传/登录占位格正好 12 格，2/3/4 列都能整齐排满
+const PHOTO_PAGE_SIZE = 11
+const page = ref(1)
+
+const pagedPhotos = computed(() => {
+  const start = (page.value - 1) * PHOTO_PAGE_SIZE
+  return album.photos.slice(start, start + PHOTO_PAGE_SIZE)
+})
+
+// 删除或迁移后页数变少时回退到最后一页
+watch(
+  () => album.photos.length,
+  (total) => {
+    const maxPage = Math.max(1, Math.ceil(total / PHOTO_PAGE_SIZE))
+    if (page.value > maxPage) page.value = maxPage
+  },
+)
+
+// 翻页后回到顶部，先看到新一页的照片
+const scrollToTop = () => {
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
 
 // 进入页面拉取服务端照片（游客也可浏览），登录后顺带迁移旧版本地照片
 onMounted(async () => {
@@ -81,6 +105,8 @@ const pump = async () => {
           uploadProgress.value = percent
         },
       )
+      // 新照片插到列表最前，回到第一页让用户立即看到
+      page.value = 1
       uploaded += 1
     }
   } catch (error) {
@@ -196,7 +222,7 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
     <!-- 相册公开浏览：未登录也能查看照片，上传/编辑/删除需登录 -->
     <PhotoGrid
       class="mt-8"
-      :photos="album.photos"
+      :photos="pagedPhotos"
       @open="openLightbox"
       @edit="openEdit"
       @remove="removePhoto"
@@ -244,6 +270,18 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
         </RouterLink>
       </template>
     </PhotoGrid>
+
+    <!-- 分页：超过一页时显示，翻页后回到顶部 -->
+    <div v-if="album.photos.length > PHOTO_PAGE_SIZE" class="mt-8 flex justify-center">
+      <el-pagination
+        v-model:current-page="page"
+        background
+        layout="prev, pager, next"
+        :page-size="PHOTO_PAGE_SIZE"
+        :total="album.photos.length"
+        @current-change="scrollToTop"
+      />
+    </div>
 
     <p v-if="!album.photos.length" class="mt-6 text-center text-sm text-ink-500">
       {{

@@ -41,3 +41,4 @@ __screenshots__/
 # 本地 Cloudflare 凭据与临时文件（禁止入库）
 .cf-auth/
 .tmp-*
+.xdg/

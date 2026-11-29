@@ -36,6 +36,8 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:8787',
         changeOrigin: false,
+        // 实时通道 /api/v1/realtime 走 WebSocket，需要代理升级
+        ws: true,
       },
     },
   },

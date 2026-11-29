@@ -200,9 +200,9 @@ const handleSubmit = async () => {
       :model="form"
       :rules="rules"
       label-position="left"
-      label-width="80px"
+      label-width="72px"
       hide-required-asterisk
-      class="mt-8"
+      class="mt-6 sm:mt-8"
       @submit.prevent="handleSubmit"
     >
       <!-- prop 必须与 rules 的 key 一致，校验提示才会显示在该项下方 -->
@@ -250,7 +250,7 @@ const handleSubmit = async () => {
         <div class="flex w-full items-center gap-2">
           <el-input
             v-model="form.smsCode"
-            placeholder="请填写短信验证码"
+            placeholder="请输入验证码"
             maxlength="6"
             class="[&_.el-input__wrapper]:min-w-0 [&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
           />
@@ -277,8 +277,8 @@ const handleSubmit = async () => {
         </div>
       </el-form-item>
 
-      <!-- 居中圆角按钮，与登录页一致 -->
-      <div class="mt-4 flex justify-center">
+      <!-- 注册按钮：与登录页一致，居中圆角 -->
+      <div class="mt-3 flex justify-center sm:mt-4">
         <el-button
           type="primary"
           size="large"
@@ -293,12 +293,17 @@ const handleSubmit = async () => {
       </div>
     </el-form>
 
-    <!-- 切到登录页：RouterLink 由 vue-router 全局注册，/login 需在路由表里存在 -->
+    <!-- 快捷跳转：登录 / 找回密码 / 返回首页 -->
     <template #footer>
-      <p class="mt-8 text-center text-sm text-gray-700">
-        已有账号？
-        <RouterLink to="/login" class="text-[#576b95] no-underline"> 立即登录 </RouterLink>
-      </p>
+      <div
+        class="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-[#576b95]"
+      >
+        <RouterLink to="/login" class="no-underline">立即登录</RouterLink>
+        <span class="text-gray-300">|</span>
+        <RouterLink to="/forgot-password" class="no-underline">找回密码</RouterLink>
+        <span class="text-gray-300">|</span>
+        <RouterLink to="/" class="no-underline">返回首页</RouterLink>
+      </div>
     </template>
   </AuthLayout>
 </template>

@@ -1,11 +1,20 @@
 import { ref } from 'vue'
 import { acceptHMRUpdate, defineStore } from 'pinia'
-import { deletePhoto, editPhotoDescription, fetchPhotos, uploadPhotoWithProgress } from '@/api/album'
+import {
+  createPhotoComment,
+  deletePhoto,
+  deletePhotoComment,
+  editPhotoDescription,
+  fetchPhotos,
+  togglePhotoLike,
+  uploadPhotoWithProgress,
+} from '@/api/album'
 import { hasLegacyAlbum, migrateLegacyAlbum } from '@/api/albumMigration'
 import type { MigrationResult } from '@/api/albumMigration'
-import type { PhotoDto } from '@/api/album'
+import type { PhotoCommentDto, PhotoDto } from '@/api/album'
+import { onRealtime } from '@/realtime'
 import { useUserStore } from '@/stores/user'
-import type { AlbumPhoto } from '@/types'
+import type { AlbumPhoto, PhotoComment } from '@/types'
 
 // 类型从 store 再导出，兼容原有引用方式
 export type { AlbumPhoto } from '@/types'
@@ -16,12 +25,24 @@ const formatTime = (iso: string): string => {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString('zh-CN')
 }
 
+const toComment = (dto: PhotoCommentDto): PhotoComment => ({
+  id: dto.id,
+  name: dto.name,
+  content: dto.content,
+  time: formatTime(dto.createdAt),
+  author: dto.author ?? undefined,
+  avatar: dto.avatarUrl ?? undefined,
+})
+
 const toPhoto = (dto: PhotoDto): AlbumPhoto => ({
   id: dto.id,
   url: dto.url,
   description: dto.description,
   createdAt: formatTime(dto.createdAt),
   owner: dto.owner ?? undefined,
+  likeCount: dto.likeCount ?? 0,
+  liked: dto.liked ?? false,
+  comments: (dto.comments ?? []).map(toComment),
 })
 
 // 相册数据放全局 store，页面与用户中心共用
@@ -75,6 +96,30 @@ export const useAlbumStore = defineStore('album', () => {
     if (index !== -1) photos.value[index] = toPhoto(photo)
   }
 
+  // 喜欢照片：服务端返回最新状态与数量，就地更新
+  const toggleLike = async (id: number): Promise<void> => {
+    const { liked, likeCount } = await togglePhotoLike(id)
+    const target = photos.value.find((item) => item.id === id)
+    if (target) {
+      target.liked = liked
+      target.likeCount = likeCount
+    }
+  }
+
+  // 发表评论：成功后追加到对应照片，灯箱实时更新
+  const addComment = async (photoId: number, content: string): Promise<void> => {
+    const { comment } = await createPhotoComment(photoId, content)
+    const target = photos.value.find((item) => item.id === photoId)
+    if (target) target.comments = [...(target.comments ?? []), toComment(comment)]
+  }
+
+  // 删除评论：仅本人可删，接口成功后从列表移除
+  const removeComment = async (photoId: number, commentId: number): Promise<void> => {
+    await deletePhotoComment(photoId, commentId)
+    const target = photos.value.find((item) => item.id === photoId)
+    if (target) target.comments = (target.comments ?? []).filter((item) => item.id !== commentId)
+  }
+
   // 旧版本 localStorage 照片迁移：登录后把本地照片逐张上传到服务端
   const migrateLegacy = async (): Promise<MigrationResult | null> => {
     if (!user.isLoggedIn || !hasLegacyAlbum()) return null
@@ -82,6 +127,28 @@ export const useAlbumStore = defineStore('album', () => {
     if (result.migrated > 0) await load(true)
     return result
   }
+
+  // 实时刷新：他人上传/删除/喜欢/评论后整体重拉（跳过边缘缓存）
+  const syncFromRealtime = async () => {
+    if (!loaded || loading.value) return
+    loading.value = true
+    try {
+      const { photos: list } = await fetchPhotos(true)
+      photos.value = list.map(toPhoto)
+    } finally {
+      loading.value = false
+    }
+  }
+
+  let realtimeTimer: number | undefined
+  onRealtime((event) => {
+    if (event.type !== 'album' && event.type !== 'sync') return
+    // 连续事件合并为一次刷新
+    window.clearTimeout(realtimeTimer)
+    realtimeTimer = window.setTimeout(() => {
+      syncFromRealtime().catch(() => undefined)
+    }, 400)
+  })
 
   return {
     photos,
@@ -92,6 +159,9 @@ export const useAlbumStore = defineStore('album', () => {
     addPhoto,
     removePhoto,
     updateDescription,
+    toggleLike,
+    addComment,
+    removeComment,
   }
 })
 

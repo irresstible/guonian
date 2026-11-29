@@ -24,12 +24,16 @@ const handleSuccess = () => {
     <!-- 表单主体：标题、字段、登录按钮 -->
     <LoginForm @success="handleSuccess" />
 
-    <!-- 底部辅助链接 -->
+    <!-- 快捷跳转：找回密码 / 注册 / 返回首页 -->
     <template #footer>
-      <div class="mt-8 flex items-center justify-center gap-3 text-sm text-[#576b95]">
+      <div
+        class="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-[#576b95]"
+      >
         <RouterLink to="/forgot-password" class="no-underline">找回密码</RouterLink>
         <span class="text-gray-300">|</span>
         <RouterLink to="/register" class="no-underline">立即注册</RouterLink>
+        <span class="text-gray-300">|</span>
+        <RouterLink to="/" class="no-underline">返回首页</RouterLink>
       </div>
     </template>
   </AuthLayout>

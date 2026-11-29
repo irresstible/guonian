@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // computed：展示名/筛选项；nextTick：发布后滚动定位；onMounted：进入页面拉取列表
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 // ElMessage：发布/删除的轻提示；ElMessageBox：删除前二次确认
 import { ElMessage, ElMessageBox } from 'element-plus'
+// 动图入口使用图片图标
+import { Picture } from '@element-plus/icons-vue'
 // 分享链接通过 ?wish=id 定位到具体祝福
 import { useRoute } from 'vue-router'
 // 祝福数据放全局 store，用户中心里增删改后这里实时同步
-import { useWishStore } from '@/stores/wish'
+import { useWishStore, WISH_PAGE_SIZE } from '@/stores/wish'
 import type { Wish } from '@/types'
 import type { WishSort } from '@/api/wish'
 // 接口错误：把服务端校验/权限提示原样展示
@@ -17,6 +19,9 @@ import { useUserStore } from '@/stores/user'
 import PageShell from '@/components/PageShell.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import WishCard from '@/components/WishCard.vue'
+import WishDanmaku from '@/components/WishDanmaku.vue'
+import EmojiPicker from '@/components/EmojiPicker.vue'
+import FriendMentionPicker from '@/components/FriendMentionPicker.vue'
 
 const wishStore = useWishStore()
 const user = useUserStore()
@@ -29,7 +34,7 @@ onMounted(async () => {
   focusSharedWish()
 })
 
-// 分享链接：?wish=id 时滚动并高亮对应祝福；目标不在首屏时自动往下加载
+// 分享链接：?wish=id 时滚动并高亮对应祝福；目标不在当前页时自动翻页查找
 const focusSharedWish = async () => {
   const raw = route.query.wish
   const id = Number(Array.isArray(raw) ? raw[0] : raw)
@@ -38,12 +43,14 @@ const focusSharedWish = async () => {
   highlightId.value = id
   await nextTick()
 
-  let el: HTMLElement | null = null
-  for (let i = 0; i < 8; i += 1) {
-    el = listRef.value?.querySelector<HTMLElement>(`[data-wish-id="${id}"]`) ?? null
-    if (el || !wishStore.hasMore) break
-    await wishStore.loadMore().catch(() => undefined)
+  const findWishEl = () =>
+    listRef.value?.querySelector<HTMLElement>(`[data-wish-id="${id}"]`) ?? null
+  let el = findWishEl()
+  // 最多翻 8 页，避免异常数据导致死循环
+  for (let i = 0; i < 8 && !el && wishStore.page < totalPages.value; i += 1) {
+    await wishStore.loadPage(wishStore.page + 1).catch(() => undefined)
     await nextTick()
+    el = findWishEl()
   }
   el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   window.setTimeout(() => {
@@ -57,6 +64,8 @@ const initial = computed(() => displayName.value.slice(0, 1) || '新')
 
 // 发布表单与筛选
 const content = ref('')
+// 匿名发布：服务端不会保存昵称与头像快照
+const anonymous = ref(false)
 const filter = ref<'latest' | 'mine'>('latest')
 const keyword = ref('')
 // 祝福列表容器：发布成功后滚动到这里
@@ -64,14 +73,67 @@ const listRef = ref<HTMLElement>()
 // 刚发布的祝福 id：短暂高亮，帮助用户定位
 const highlightId = ref<number | null>(null)
 
+// 动图附件：本地预览，发布成功后清空
+const imageFile = ref<File | null>(null)
+const imagePreview = ref('')
+const imageInput = ref<HTMLInputElement>()
+
+// 支持的动图类型与大小上限（与后端保持一致）
+const IMAGE_TYPES = ['image/gif', 'image/webp', 'image/png', 'image/jpeg']
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024
+
+const clearImage = () => {
+  if (imagePreview.value) URL.revokeObjectURL(imagePreview.value)
+  imageFile.value = null
+  imagePreview.value = ''
+  if (imageInput.value) imageInput.value.value = ''
+}
+
+const openImagePicker = () => imageInput.value?.click()
+
+const onPickImage = (event: Event) => {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  if (!IMAGE_TYPES.includes(file.type)) {
+    ElMessage.warning('请选择 GIF、WebP、PNG 或 JPG 图片')
+    input.value = ''
+    return
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    ElMessage.warning('动图需在 2MB 以内')
+    input.value = ''
+    return
+  }
+  clearImage()
+  imageFile.value = file
+  imagePreview.value = URL.createObjectURL(file)
+}
+
+onBeforeUnmount(clearImage)
+
 // 当前账号发布的祝福：来自独立接口，不受公开列表分页影响
 const myWishes = computed(() => wishStore.myWishes)
 
 // 页签：数量实时跟随数据变化
 const tabs = computed(() => [
-  { key: 'latest' as const, label: `全部（${wishStore.wishes.length}）` },
+  { key: 'latest' as const, label: `全部（${wishStore.total}）` },
   { key: 'mine' as const, label: `我的（${myWishes.value.length}）` },
 ])
+
+// 分页：总页数随祝福总数变化
+const totalPages = computed(() => Math.max(1, Math.ceil(wishStore.total / WISH_PAGE_SIZE)))
+
+// 切换页码：拉取对应页后回到列表顶部
+const goToPage = async (target: number) => {
+  try {
+    await wishStore.loadPage(target)
+    await nextTick()
+    listRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  } catch {
+    ElMessage.error('分页加载失败，请稍后重试')
+  }
+}
 
 // 排序方式：最新按发布时间，最热按回复数
 const sortOptions: { key: WishSort; label: string }[] = [
@@ -84,15 +146,6 @@ const changeSort = async (next: WishSort) => {
     await wishStore.setSort(next)
   } catch {
     ElMessage.error('排序切换失败，请稍后重试')
-  }
-}
-
-// 加载更多：只在「全部」页签展示
-const loadMore = async () => {
-  try {
-    await wishStore.loadMore()
-  } catch {
-    ElMessage.error('加载更多失败，请稍后重试')
   }
 }
 
@@ -111,28 +164,47 @@ const emptyText = computed(() => {
   return '还没有祝福，写下第一条吧'
 })
 
+// 插入表情：追加到输入内容末尾，超过字数上限则忽略
+const appendEmoji = (emoji: string) => {
+  if (content.value.length + emoji.length > 120) return
+  content.value += emoji
+}
+
+// 插入 @好友：追加到输入内容末尾，超过字数上限则忽略
+const appendMention = (mention: string) => {
+  if (content.value.length + mention.length > 120) return
+  content.value += mention
+}
+
 // 发布祝福：登录后才能发，作者直接取当前账号
 const publishWish = async () => {
   const text = content.value.trim()
-  if (!text) {
-    ElMessage.warning('请先写下你的祝福')
+  if (!text && !imageFile.value) {
+    ElMessage.warning('请写下祝福或选择一张动图')
     return
   }
   if (!user.isLoggedIn) {
     ElMessage.warning('登录后才能发布祝福')
     return
   }
-  const wish = await wishStore.addWish(text).catch((error: unknown) => {
-    ElMessage.error(error instanceof ApiRequestError ? error.message : '祝福发布失败，请稍后重试')
-    return null
-  })
+  const wish = await wishStore
+    .addWish(text, imageFile.value, anonymous.value)
+    .catch((error: unknown) => {
+      ElMessage.error(error instanceof ApiRequestError ? error.message : '祝福发布失败，请稍后重试')
+      return null
+    })
   if (!wish) return
   content.value = ''
+  anonymous.value = false
+  clearImage()
   // 发完回到「最新」并清空搜索，确保能看到刚发布的内容
   filter.value = 'latest'
   keyword.value = ''
   highlightId.value = wish.id
   ElMessage.success('祝福已发布')
+
+  // 发布后回到第一页，确保能看到刚发布的内容
+  await wishStore.load(true).catch(() => undefined)
 
   // 等新卡片渲染后滚动到列表顶部，并短暂高亮
   await nextTick()
@@ -142,11 +214,13 @@ const publishWish = async () => {
   }, 1600)
 }
 
-// 是否是本人发布的祝福；无 owner 的历史数据不显示删除，避免误删他人内容
-const canManage = (wish: Wish) => user.isLoggedIn && !!wish.owner && wish.owner === user.account
+// 是否是本人发布的祝福：优先用服务端返回的 mine，兼容旧数据回退到账号比对
+const isMine = (wish: Wish) =>
+  wish.mine ?? (!!wish.owner && wish.owner === user.account)
 
-// 仅登录用户且不是发布者本人时，才显示回复入口
-const canReply = (wish: Wish) => user.isLoggedIn && !!wish.owner && wish.owner !== user.account
+// 本人可管理；登录用户可回复他人的祝福（匿名祝福同样可回复）
+const canManage = (wish: Wish) => user.isLoggedIn && isMine(wish)
+const canReply = (wish: Wish) => user.isLoggedIn && !isMine(wish)
 
 // 删除自己发布的祝福
 const removeWish = async (wish: Wish) => {
@@ -167,6 +241,10 @@ const removeWish = async (wish: Wish) => {
     return
   }
   ElMessage.success('已删除')
+  // 删空当前页时回到上一页
+  if (filter.value === 'latest' && wishStore.page > 1 && !wishStore.wishes.length) {
+    await goToPage(wishStore.page - 1)
+  }
 }
 </script>
 
@@ -178,7 +256,7 @@ const removeWish = async (wish: Wish) => {
         class="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs text-ink-500 ring-1 ring-black/5"
       >
         <span class="h-1.5 w-1.5 rounded-full bg-brand-500"></span>
-        已有 {{ wishStore.wishes.length }} 条祝福
+        已有 {{ wishStore.total }} 条祝福
       </span>
     </template>
 
@@ -198,21 +276,62 @@ const removeWish = async (wish: Wish) => {
             placeholder="写下你的新年祝福…"
             @keydown.ctrl.enter.prevent="publishWish"
           />
+          <!-- 动图预览：发布前可移除 -->
+          <div v-if="imagePreview" class="relative mt-3 inline-block">
+            <img
+              :src="imagePreview"
+              alt="动图预览"
+              class="max-h-40 rounded-xl ring-1 ring-black/5"
+            />
+            <button
+              type="button"
+              class="absolute -top-2 -right-2 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-black/60 text-xs text-white transition hover:bg-black/75"
+              aria-label="移除动图"
+              @click="clearImage"
+            >
+              ×
+            </button>
+          </div>
           <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
             <p class="text-xs text-ink-400">
               <template v-if="user.isLoggedIn">
-                将以「{{ displayName }}」的身份发布 · Ctrl + Enter 快速发布
+                将以「{{ anonymous ? '匿名祝福' : displayName }}」的身份发布 · Ctrl + Enter
+                快速发布
               </template>
               <template v-else>
                 <RouterLink to="/login" class="text-brand-600">登录</RouterLink>
                 后即可发布祝福
               </template>
             </p>
-            <el-button type="primary" round @click="publishWish">发布祝福</el-button>
+            <div class="flex items-center gap-2">
+              <el-checkbox v-model="anonymous" size="small">匿名</el-checkbox>
+              <input
+                ref="imageInput"
+                type="file"
+                accept="image/gif,image/webp,image/png,image/jpeg"
+                class="hidden"
+                @change="onPickImage"
+              />
+              <button
+                type="button"
+                class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-black/5"
+                title="添加动图"
+                aria-label="添加动图"
+                @click="openImagePicker"
+              >
+                <el-icon :size="18"><Picture /></el-icon>
+              </button>
+              <FriendMentionPicker @select="appendMention" />
+              <EmojiPicker @select="appendEmoji" />
+              <el-button type="primary" round @click="publishWish">发布祝福</el-button>
+            </div>
           </div>
         </div>
       </div>
     </section>
+
+    <!-- 祝福弹幕：轮询新祝福，实时飘过 -->
+    <WishDanmaku class="mt-4" />
 
     <!-- 筛选与搜索 -->
     <section class="mt-8">
@@ -256,7 +375,7 @@ const removeWish = async (wish: Wish) => {
         </div>
         <el-input
           v-model="keyword"
-          placeholder="搜索祝福内容或昵称"
+          placeholder="搜索本页祝福或昵称"
           clearable
           class="w-full sm:w-64"
         />
@@ -267,7 +386,7 @@ const removeWish = async (wish: Wish) => {
           filter === 'mine'
             ? '只显示你发布的祝福'
             : wishStore.sort === 'hot'
-              ? '按回复数从多到少排列'
+              ? '按回复与表情互动的热度排列'
               : '最新发布的排在最前'
         }}
       </p>
@@ -309,20 +428,21 @@ const removeWish = async (wish: Wish) => {
       <!-- 空状态：区分未登录、搜索无结果和没有数据 -->
       <EmptyState v-else class="mt-4" icon="ChatLineSquare" :text="emptyText" />
 
-      <!-- 加载更多：只在「全部」页签且还有数据时展示 -->
+      <!-- 分页：只在「全部」页签展示，每页 WISH_PAGE_SIZE 条 -->
       <div
-        v-if="filter === 'latest' && filteredWishes.length"
-        class="mt-2 flex justify-center"
+        v-if="filter === 'latest' && wishStore.total"
+        class="mt-6 flex justify-center"
       >
-        <el-button
-          v-if="wishStore.hasMore"
-          round
-          :loading="wishStore.loadingMore"
-          @click="loadMore"
-        >
-          加载更多
-        </el-button>
-        <span v-else class="text-xs text-ink-400">没有更多祝福了</span>
+        <el-pagination
+          background
+          layout="prev, pager, next"
+          :total="wishStore.total"
+          :page-size="WISH_PAGE_SIZE"
+          :current-page="wishStore.page"
+          :pager-count="5"
+          hide-on-single-page
+          @current-change="goToPage"
+        />
       </div>
     </section>
   </PageShell>

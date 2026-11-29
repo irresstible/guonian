@@ -147,9 +147,9 @@ const handleSubmit = async () => {
       :model="form"
       :rules="rules"
       label-position="left"
-      label-width="88px"
+      label-width="72px"
       hide-required-asterisk
-      class="mt-8"
+      class="mt-6 sm:mt-8"
       @submit.prevent="handleSubmit"
     >
       <el-form-item label="手机号" prop="phone" class="mb-4!">
@@ -165,7 +165,7 @@ const handleSubmit = async () => {
         <div class="flex w-full items-center gap-2">
           <el-input
             v-model="form.smsCode"
-            placeholder="请填写短信验证码"
+            placeholder="请输入验证码"
             maxlength="6"
             class="[&_.el-input__wrapper]:min-w-0 [&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
           />
@@ -200,7 +200,7 @@ const handleSubmit = async () => {
         />
       </el-form-item>
 
-      <div class="mt-12 flex justify-center">
+      <div class="mt-8 flex justify-center sm:mt-12">
         <el-button
           type="primary"
           size="large"
@@ -215,11 +215,17 @@ const handleSubmit = async () => {
       </div>
     </el-form>
 
+    <!-- 快捷跳转：登录 / 注册 / 返回首页 -->
     <template #footer>
-      <p class="mt-8 text-center text-sm text-gray-700">
-        想起密码了？
-        <RouterLink to="/login" class="text-[#576b95] no-underline">返回登录</RouterLink>
-      </p>
+      <div
+        class="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-[#576b95]"
+      >
+        <RouterLink to="/login" class="no-underline">返回登录</RouterLink>
+        <span class="text-gray-300">|</span>
+        <RouterLink to="/register" class="no-underline">立即注册</RouterLink>
+        <span class="text-gray-300">|</span>
+        <RouterLink to="/" class="no-underline">返回首页</RouterLink>
+      </div>
     </template>
   </AuthLayout>
 </template>

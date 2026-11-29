@@ -1,12 +1,19 @@
 // 聊天与好友接口：好友申请、会话消息、已读进度
 import { apiRequest } from './http'
 
+export interface ChatReactionDto {
+  emoji: string
+  count: number
+  mine: boolean
+}
+
 export interface MessageDto {
   id: number
   senderId: number
   receiverId: number
   content: string
   createdAt: string
+  reactions?: ChatReactionDto[]
 }
 
 export interface FriendOverviewDto {
@@ -15,6 +22,18 @@ export interface FriendOverviewDto {
   name: string
   unread: number
   lastMessage: MessageDto | null
+}
+
+export interface FriendProfileDto {
+  id: number
+  account: string
+  name: string
+  signature: string
+  avatarUrl: string | null
+  friendSince: string
+  joinedAt: string
+  wishCount: number
+  photoCount: number
 }
 
 export interface FriendRequestDto {
@@ -36,6 +55,12 @@ export const fetchChatOverview = (): Promise<FriendsResponse> =>
 export const deleteFriend = (friendId: number): Promise<{ ok: true }> =>
   apiRequest<{ ok: true }>(`/friends/${friendId}`, { method: 'DELETE' })
 
+// 好友资料卡：仅好友关系可读取
+export const fetchFriendProfile = (
+  friendId: number,
+): Promise<{ ok: true; profile: FriendProfileDto }> =>
+  apiRequest<{ ok: true; profile: FriendProfileDto }>(`/friends/${friendId}/profile`)
+
 export const fetchMessages = (
   friendId: number,
   since?: number,
@@ -53,10 +78,17 @@ export const sendChatMessage = (
     body: { content },
   })
 
-export const markChatRead = (
-  friendId: number,
-  lastMessageId: number,
-): Promise<{ ok: true }> =>
+// 消息表情回应：再次请求即取消
+export const toggleMessageReaction = (
+  messageId: number,
+  emoji: string,
+): Promise<{ ok: true; reactions: ChatReactionDto[] }> =>
+  apiRequest<{ ok: true; reactions: ChatReactionDto[] }>(`/messages/${messageId}/reactions`, {
+    method: 'POST',
+    body: { emoji },
+  })
+
+export const markChatRead = (friendId: number, lastMessageId: number): Promise<{ ok: true }> =>
   apiRequest<{ ok: true }>(`/friends/${friendId}/read`, {
     method: 'POST',
     body: { lastMessageId },

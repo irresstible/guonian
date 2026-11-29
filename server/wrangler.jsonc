@@ -17,12 +17,17 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Durable Objects：每个聊天会话一个房间（聊天室与许愿墙解耦）
+  // Durable Objects：每个聊天会话一个房间（聊天室与许愿墙解耦），
+  // 另有一个全局实时广播中心（祝福墙/相册/聊天更新推送）
   "durable_objects": {
     "bindings": [
       {
         "name": "CHAT_ROOM",
         "class_name": "ChatRoom"
+      },
+      {
+        "name": "REALTIME",
+        "class_name": "RealtimeHub"
       }
     ]
   },
@@ -30,6 +35,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["ChatRoom"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["RealtimeHub"]
     }
   ],
   "vars": {

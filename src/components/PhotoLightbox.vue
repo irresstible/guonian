@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { AlbumPhoto } from '@/types'
+import { ElMessage } from 'element-plus'
+import { Star, StarFilled } from '@element-plus/icons-vue'
+import type { AlbumPhoto, PhotoComment } from '@/types'
+import { ApiRequestError } from '@/api/http'
 // 照片权限统一由相册 store 判断：游客与照片非本人只保留下载
 import { useAlbumStore } from '@/stores/album'
+import { useUserStore } from '@/stores/user'
 
 // 照片灯箱：大图预览 + 左右切换 + 编辑/下载/删除入口
 const props = defineProps<{
@@ -14,6 +18,94 @@ const props = defineProps<{
 }>()
 
 const album = useAlbumStore()
+const user = useUserStore()
+
+// 喜欢提交状态与双击动画
+const liking = ref(false)
+const burst = ref(false)
+let burstTimer: number | undefined
+
+const playBurst = () => {
+  burst.value = true
+  if (burstTimer) window.clearTimeout(burstTimer)
+  burstTimer = window.setTimeout(() => {
+    burst.value = false
+  }, 700)
+}
+
+// 喜欢照片：登录后可点，再次点击取消
+const toggleLike = async () => {
+  const photo = current.value
+  if (!photo) return
+  if (!user.isLoggedIn) {
+    ElMessage.warning('登录后才能喜欢照片')
+    return
+  }
+  if (liking.value) return
+  liking.value = true
+  try {
+    await album.toggleLike(photo.id)
+    if (photo.liked) playBurst()
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '操作失败，请稍后重试')
+  } finally {
+    liking.value = false
+  }
+}
+
+// 双击大图：已喜欢时只给动画反馈，未喜欢时补一次喜欢
+const likeByDoubleClick = () => {
+  const photo = current.value
+  if (!photo) return
+  if (!user.isLoggedIn) {
+    ElMessage.warning('登录后才能喜欢照片')
+    return
+  }
+  if (photo.liked) {
+    playBurst()
+    return
+  }
+  void toggleLike()
+}
+
+// 评论输入与提交状态
+const commentText = ref('')
+const commenting = ref(false)
+
+// 仅评论作者本人显示删除
+const canRemoveComment = (comment: PhotoComment) =>
+  !!user.isLoggedIn && !!comment.author && comment.author === user.account
+
+const submitComment = async () => {
+  const photo = current.value
+  if (!photo) return
+  const text = commentText.value.trim()
+  if (!text) {
+    ElMessage.warning('请写下评论内容')
+    return
+  }
+  commenting.value = true
+  try {
+    await album.addComment(photo.id, text)
+    commentText.value = ''
+    ElMessage.success('评论已发布')
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '评论失败，请稍后重试')
+  } finally {
+    commenting.value = false
+  }
+}
+
+const removeComment = async (comment: PhotoComment) => {
+  const photo = current.value
+  if (!photo) return
+  try {
+    await album.removeComment(photo.id, comment.id)
+    ElMessage.success('评论已删除')
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '删除失败，请稍后重试')
+  }
+}
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
@@ -24,6 +116,11 @@ const emit = defineEmits<{
 
 // 当前索引
 const index = ref(0)
+
+// 切换照片时清空未发送的评论，避免发到另一张照片
+watch(index, () => {
+  commentText.value = ''
+})
 
 // 跟随外部打开动作定位照片
 watch(
@@ -76,7 +173,10 @@ const handleKeydown = (event: KeyboardEvent) => {
 }
 
 onMounted(() => window.addEventListener('keydown', handleKeydown))
-onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  if (burstTimer) window.clearTimeout(burstTimer)
+})
 </script>
 
 <template>
@@ -115,7 +215,9 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
         <img
           :src="current.url"
           :alt="current.description || '相册照片'"
-          class="max-h-[70vh] w-auto max-w-full object-contain"
+          class="max-h-[70vh] w-auto max-w-full object-contain select-none"
+          title="双击喜欢"
+          @dblclick="likeByDoubleClick"
         />
         <button
           type="button"
@@ -135,6 +237,14 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
         >
           ›
         </button>
+
+        <!-- 双击反馈：喜欢时从中心放大淡出 -->
+        <span
+          v-if="burst"
+          class="like-burst pointer-events-none absolute inset-0 flex items-center justify-center text-8xl text-white drop-shadow-lg"
+        >
+          ★
+        </span>
       </div>
 
       <!-- 缩略图条：快速跳转，当前张高亮 -->
@@ -157,8 +267,66 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
         </button>
       </div>
 
+      <!-- 评论：登录后可发布，本人可删除 -->
+      <div class="mt-3 border-t border-line pt-3">
+        <p class="mb-2 text-sm font-medium text-ink-700">
+          评论 {{ current.comments?.length || 0 }}
+        </p>
+        <ul v-if="current.comments?.length" class="max-h-40 space-y-2 overflow-y-auto pr-1">
+          <li v-for="comment in current.comments" :key="comment.id" class="flex items-start gap-2">
+            <el-avatar :size="24" :src="comment.avatar || undefined" :alt="comment.name">
+              {{ comment.name.slice(0, 1) }}
+            </el-avatar>
+            <div class="min-w-0 flex-1">
+              <p class="text-xs text-ink-400">
+                <span class="font-medium text-ink-700">{{ comment.name }}</span>
+                <span class="ml-2">{{ comment.time }}</span>
+              </p>
+              <p
+                class="mt-0.5 whitespace-pre-wrap wrap-break-word text-sm leading-relaxed text-ink-700"
+              >
+                {{ comment.content }}
+              </p>
+            </div>
+            <el-button
+              v-if="canRemoveComment(comment)"
+              link
+              type="danger"
+              size="small"
+              @click="removeComment(comment)"
+            >
+              删除
+            </el-button>
+          </li>
+        </ul>
+        <p v-else class="text-xs text-ink-400">还没有评论，来说两句吧</p>
+
+        <div v-if="user.isLoggedIn" class="mt-2 flex items-start gap-2">
+          <el-input
+            v-model="commentText"
+            size="small"
+            maxlength="200"
+            show-word-limit
+            placeholder="写下你的评论，回车发送"
+            @keyup.enter="submitComment"
+          />
+          <el-button type="primary" size="small" :loading="commenting" @click="submitComment">
+            发送
+          </el-button>
+        </div>
+        <p v-else class="mt-2 text-xs text-ink-400">登录后可参与评论</p>
+      </div>
+
       <!-- 底部操作 -->
       <div class="mt-4 flex flex-wrap justify-end gap-2">
+        <el-button size="small" @click="toggleLike">
+          <el-icon class="mr-1" :class="current.liked ? 'text-rose-500' : ''">
+            <StarFilled v-if="current.liked" />
+            <Star v-else />
+          </el-icon>
+          {{ current.liked ? '已喜欢' : '喜欢' }}
+          <span v-if="current.likeCount" class="ml-1 text-ink-400">{{ current.likeCount }}</span>
+        </el-button>
         <el-button size="small" @click="emit('download', current)">下载</el-button>
         <el-button v-if="album.canManagePhoto(current)" size="small" @click="emit('edit', current)"
           >编辑描述</el-button
@@ -175,3 +343,28 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
     </div>
   </el-dialog>
 </template>
+
+<style scoped>
+@keyframes like-burst {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  30% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+  70% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+
+.like-burst {
+  animation: like-burst 0.7s ease-out forwards;
+}
+</style>

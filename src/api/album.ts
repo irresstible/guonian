@@ -10,10 +10,27 @@ export interface PhotoDto {
   owner: string | null
   // 服务端图片地址，可直接用于 img/src 与下载
   url: string
+  // 喜欢数
+  likeCount?: number
+  // 当前登录用户是否已喜欢
+  liked?: boolean
+  // 评论列表：按时间正序
+  comments?: PhotoCommentDto[]
 }
 
-export const fetchPhotos = (): Promise<{ ok: true; photos: PhotoDto[] }> =>
-  apiRequest<{ ok: true; photos: PhotoDto[] }>('/photos')
+export interface PhotoCommentDto {
+  id: number
+  name: string
+  content: string
+  createdAt: string
+  authorId: number
+  author: string | null
+  avatarUrl: string | null
+}
+
+// fresh 为 true 时附加时间戳，跳过边缘缓存拿最新数据（实时事件触发刷新用）
+export const fetchPhotos = (fresh = false): Promise<{ ok: true; photos: PhotoDto[] }> =>
+  apiRequest<{ ok: true; photos: PhotoDto[] }>(`/photos${fresh ? `?_rt=${Date.now()}` : ''}`)
 
 // 带上传进度的照片上传：使用 XHR 才能拿到 progress 事件；401 时先刷新会话再重试一次
 export const uploadPhotoWithProgress = (
@@ -81,3 +98,28 @@ export const editPhotoDescription = (
 
 export const deletePhoto = (id: number): Promise<{ ok: true }> =>
   apiRequest<{ ok: true }>(`/photos/${id}`, { method: 'DELETE' })
+
+// 喜欢照片：再次请求即取消
+export const togglePhotoLike = (
+  id: number,
+): Promise<{ ok: true; liked: boolean; likeCount: number }> =>
+  apiRequest<{ ok: true; liked: boolean; likeCount: number }>(`/photos/${id}/likes`, {
+    method: 'POST',
+  })
+
+// 发表评论：登录用户可用
+export const createPhotoComment = (
+  photoId: number,
+  content: string,
+): Promise<{ ok: true; comment: PhotoCommentDto }> =>
+  apiRequest<{ ok: true; comment: PhotoCommentDto }>(`/photos/${photoId}/comments`, {
+    method: 'POST',
+    body: { content },
+  })
+
+// 删除评论：仅评论作者本人可删
+export const deletePhotoComment = (
+  photoId: number,
+  commentId: number,
+): Promise<{ ok: true }> =>
+  apiRequest<{ ok: true }>(`/photos/${photoId}/comments/${commentId}`, { method: 'DELETE' })

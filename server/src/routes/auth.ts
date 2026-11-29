@@ -412,6 +412,106 @@ auth.patch('/me', requireAuth, async (c) => {
   return c.json({ ok: true, user })
 })
 
+// 注销账户：校验密码与账号确认后，永久删除账号及其全部关联数据
+auth.delete('/me', requireAuth, async (c) => {
+  const { id: userId, account } = c.get('user')
+  const body = await readJsonObject(c)
+
+  const confirm = typeof body.confirm === 'string' ? body.confirm.trim() : ''
+  if (confirm !== account) {
+    throw new ApiError(400, 'CONFIRM_MISMATCH', '请输入完整账号以确认注销', { field: 'confirm' })
+  }
+
+  const password = typeof body.password === 'string' ? body.password : ''
+  if (!password) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '请输入当前密码', { field: 'password' })
+  }
+
+  const row = await c.env.DB.prepare(
+    'SELECT password_hash, password_salt, password_iterations FROM users WHERE id = ?',
+  )
+    .bind(userId)
+    .first<{
+      password_hash: string
+      password_salt: string
+      password_iterations: number
+    }>()
+  if (!row) throw new ApiError(401, 'UNAUTHORIZED', '账号不存在')
+
+  const matched = await verifyPassword(
+    password,
+    row.password_hash,
+    row.password_salt,
+    row.password_iterations,
+  )
+  if (!matched) throw new ApiError(401, 'INVALID_PASSWORD', '密码不正确')
+
+  // 按依赖顺序清理：先删互动与回复，再删祝福/照片/消息，最后删账号本身
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `DELETE FROM message_reactions
+       WHERE user_id = ?
+          OR message_id IN (SELECT id FROM messages WHERE sender_id = ? OR receiver_id = ?)`,
+    ).bind(userId, userId, userId),
+    c.env.DB.prepare(
+      'DELETE FROM messages WHERE sender_id = ? OR receiver_id = ?',
+    ).bind(userId, userId),
+
+    c.env.DB.prepare(
+      `DELETE FROM wish_reply_mentions
+       WHERE user_id = ?
+          OR reply_id IN (
+            SELECT id FROM wish_replies
+            WHERE user_id = ? OR wish_id IN (SELECT id FROM wishes WHERE user_id = ?)
+          )`,
+    ).bind(userId, userId, userId),
+    c.env.DB.prepare(
+      `DELETE FROM wish_mentions
+       WHERE user_id = ?
+          OR wish_id IN (SELECT id FROM wishes WHERE user_id = ?)`,
+    ).bind(userId, userId),
+    c.env.DB.prepare(
+      `DELETE FROM wish_reactions
+       WHERE user_id = ?
+          OR wish_id IN (SELECT id FROM wishes WHERE user_id = ?)`,
+    ).bind(userId, userId),
+    c.env.DB.prepare(
+      `DELETE FROM wish_replies
+       WHERE user_id = ?
+          OR wish_id IN (SELECT id FROM wishes WHERE user_id = ?)`,
+    ).bind(userId, userId),
+    c.env.DB.prepare('DELETE FROM wishes WHERE user_id = ?').bind(userId),
+
+    c.env.DB.prepare(
+      `DELETE FROM photo_comments
+       WHERE user_id = ?
+          OR photo_id IN (SELECT id FROM photos WHERE owner_id = ?)`,
+    ).bind(userId, userId),
+    c.env.DB.prepare(
+      `DELETE FROM photo_likes
+       WHERE user_id = ?
+          OR photo_id IN (SELECT id FROM photos WHERE owner_id = ?)`,
+    ).bind(userId, userId),
+    c.env.DB.prepare('DELETE FROM photos WHERE owner_id = ?').bind(userId),
+
+    c.env.DB.prepare('DELETE FROM friendships WHERE user_id = ? OR friend_id = ?')
+      .bind(userId, userId),
+    c.env.DB.prepare('DELETE FROM friend_requests WHERE from_user_id = ? OR to_user_id = ?')
+      .bind(userId, userId),
+    c.env.DB.prepare('DELETE FROM conversation_reads WHERE user_id = ? OR peer_id = ?')
+      .bind(userId, userId),
+
+    c.env.DB.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').bind(userId),
+    c.env.DB.prepare('DELETE FROM profiles WHERE user_id = ?').bind(userId),
+    c.env.DB.prepare('DELETE FROM register_codes WHERE account = ?').bind(account),
+    c.env.DB.prepare('DELETE FROM password_reset_codes WHERE account = ?').bind(account),
+    c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(userId),
+  ])
+
+  clearAuthCookies(c, c.env)
+  return c.json({ ok: true })
+})
+
 // 上传头像：存 D1 BLOB，返回带版本参数的访问地址
 auth.post('/me/avatar', requireAuth, async (c) => {
   const { id, account } = c.get('user')
