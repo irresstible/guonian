@@ -110,7 +110,7 @@ chat.get('/friends/:friendId/profile', requireAuth, async (c) => {
   const row = await c.env.DB.prepare(
     `SELECT u.id, u.account, u.created_at AS joined_at,
             COALESCE(p.nickname, u.account) AS name,
-            p.signature, p.avatar_bytes IS NOT NULL AS has_avatar,
+            p.signature, p.avatar_key IS NOT NULL AS has_avatar,
             f.created_at AS friend_since,
             (SELECT COUNT(*) FROM wishes w WHERE w.user_id = u.id) AS wish_count,
             (SELECT COUNT(*) FROM photos ph WHERE ph.owner_id = u.id) AS photo_count

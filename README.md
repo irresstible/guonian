@@ -9,7 +9,7 @@
 - **状态管理**：Pinia
 - **路由**：Vue Router
 - **后端**：Cloudflare Workers（TypeScript）
-- **数据库 / 存储**：Cloudflare D1、R2、Durable Objects
+- **数据库 / 存储**：Cloudflare D1（关系数据）、KV（图片二进制与验证码）、Durable Objects（实时）
 
 ## 项目结构
 
@@ -86,4 +86,4 @@ npx vue-tsc --build --force
 
 - 本项目为前后端分离结构，前端基于 Vite，后端基于 Cloudflare Workers。
 - 数据库迁移脚本位于 `server/src/migrations/`，本地开发时 D1 使用 Wrangler 本地状态。
-- 生产环境请通过 Cloudflare Dashboard 配置 D1、R2、Durable Objects 及环境变量。
+- 生产环境需先执行 `wrangler d1 create newyears-db` 与 `wrangler kv namespace create newyears-kv`，把返回的 id 填入 [server/wrangler.jsonc](server/wrangler.jsonc)，再执行 `wrangler d1 migrations apply DB --remote`，并通过 Cloudflare Dashboard 配置环境变量与密钥。

@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { AppEnv } from '../lib/env'
 import { ApiError } from '../lib/errors'
-import { blobToBytes } from '../lib/db'
+import { getImage } from '../lib/storage'
 
 const avatars = new Hono<AppEnv>()
 
@@ -12,16 +12,17 @@ avatars.get('/:userId', async (c) => {
     throw new ApiError(404, 'NOT_FOUND', '头像不存在')
   }
 
-  const row = await c.env.DB.prepare('SELECT avatar_bytes, avatar_mime FROM profiles WHERE user_id = ?')
+  const row = await c.env.DB.prepare('SELECT avatar_key, avatar_mime FROM profiles WHERE user_id = ?')
     .bind(userId)
-    .first<{ avatar_bytes: unknown; avatar_mime: string | null }>()
-  if (!row?.avatar_bytes || !row.avatar_mime) throw new ApiError(404, 'NOT_FOUND', '头像不存在')
+    .first<{ avatar_key: string | null; avatar_mime: string | null }>()
+  const bytes = await getImage(c.env, row?.avatar_key ?? null)
+  if (!bytes || !row?.avatar_mime) throw new ApiError(404, 'NOT_FOUND', '头像不存在')
 
   const headers = new Headers({
     'content-type': row.avatar_mime,
     'cache-control': 'public, max-age=86400',
   })
-  return new Response(blobToBytes(row.avatar_bytes), { headers })
+  return new Response(bytes, { headers })
 })
 
 export default avatars

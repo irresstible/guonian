@@ -1,8 +1,10 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { getCookie } from 'hono/cookie'
-import type { AppEnv } from '../lib/env'
+import type { AppEnv, Env } from '../lib/env'
 import { ApiError } from '../lib/errors'
+import { deleteCode, getCode, putCaptcha, putCode, takeCaptcha, type CodeKind } from '../lib/codes'
+import { deleteImages, putImage } from '../lib/storage'
 import { hashPassword, randomToken, sha256Hex, timingSafeEqual, verifyPassword } from '../lib/crypto'
 import { getJwtSecret, signAccessToken } from '../lib/jwt'
 import {
@@ -68,18 +70,8 @@ auth.get('/captcha', async (c) => {
   const id = crypto.randomUUID()
   const answer = createCaptchaAnswer()
   const answerHash = await sha256Hex(`${id}:${answer}`)
-  const now = new Date()
-  const expiresAt = new Date(now.getTime() + CAPTCHA_TTL_SECONDS * 1000).toISOString()
-
-  // 顺手清理过期记录，避免表膨胀
-  await c.env.DB.prepare('DELETE FROM captcha_challenges WHERE expires_at <= ?')
-    .bind(now.toISOString())
-    .run()
-  await c.env.DB.prepare(
-    'INSERT INTO captcha_challenges (id, answer_hash, expires_at, created_at) VALUES (?, ?, ?, ?)',
-  )
-    .bind(id, answerHash, expiresAt, now.toISOString())
-    .run()
+  // 存 KV，TTL 到期自动清理，无需再手动删除过期行
+  await putCaptcha(c.env, id, answerHash, CAPTCHA_TTL_SECONDS)
 
   const svg = createCaptchaSvg(answer)
   return c.json({
@@ -93,7 +85,7 @@ auth.get('/captcha', async (c) => {
 })
 
 // 注册第一步：校验手机号未被占用后生成验证码。
-// 演示环境没有短信通道：验证码明文写入 D1 供管理员查询，接口不返回、页面不显示。
+// 演示环境没有短信通道：验证码明文写入 KV 供管理员查询，接口不返回、页面不显示。
 auth.post('/register-code', async (c) => {
   const body = await readJsonObject(c)
   const account = normalizeAccount(body.account)
@@ -103,13 +95,9 @@ auth.post('/register-code', async (c) => {
     .first<{ id: number }>()
   if (existing) throw new ApiError(409, 'ACCOUNT_EXISTS', '该手机号已注册')
 
-  const previous = await c.env.DB.prepare(
-    'SELECT created_at FROM register_codes WHERE account = ?',
-  )
-    .bind(account)
-    .first<{ created_at: string }>()
+  const previous = await getCode(c.env, 'reg', account)
   if (previous) {
-    const elapsed = Date.now() - Date.parse(previous.created_at)
+    const elapsed = Date.now() - previous.createdAt
     const wait = RESET_CODE_RESEND_SECONDS * 1000 - elapsed
     if (wait > 0) {
       throw new ApiError(429, 'CODE_TOO_FREQUENT', '验证码发送过于频繁，请稍后再试', {
@@ -122,21 +110,14 @@ auth.post('/register-code', async (c) => {
     .toString()
     .padStart(6, '0')
   const codeHash = await sha256Hex(`${account}:${code}`)
-  const now = new Date()
-  const expiresAt = new Date(now.getTime() + RESET_CODE_TTL_SECONDS * 1000).toISOString()
-
-  await c.env.DB.prepare(
-    `INSERT INTO register_codes (account, code_hash, code, expires_at, attempts, created_at)
-     VALUES (?, ?, ?, ?, 0, ?)
-     ON CONFLICT(account) DO UPDATE SET
-       code_hash = excluded.code_hash,
-       code = excluded.code,
-       expires_at = excluded.expires_at,
-       attempts = 0,
-       created_at = excluded.created_at`,
-  )
-    .bind(account, codeHash, code, expiresAt, now.toISOString())
-    .run()
+  const now = Date.now()
+  await putCode(c.env, 'reg', account, {
+    hash: codeHash,
+    code,
+    expiresAt: now + RESET_CODE_TTL_SECONDS * 1000,
+    createdAt: now,
+    attempts: 0,
+  })
 
   return c.json({ ok: true, expiresInSeconds: RESET_CODE_TTL_SECONDS })
 })
@@ -148,7 +129,7 @@ auth.post('/register', async (c) => {
   const password = normalizePassword(body.password)
   const nickname = normalizeNickname(body.nickname, account)
   // 验证码不通过时不创建账号
-  await verifySmsCode(c.env.DB, 'register_codes', account, body.code)
+  await verifySmsCode(c.env, 'reg', account, body.code)
 
   const existing = await c.env.DB.prepare('SELECT id FROM users WHERE account = ?')
     .bind(account)
@@ -176,7 +157,7 @@ auth.post('/register', async (c) => {
 auth.post('/login', async (c) => {
   const body = await readJsonObject(c)
   // 图形验证码不通过时不进入密码校验，也不累计密码失败次数
-  await verifyCaptcha(c.env.DB, body.captchaId, body.captchaInput)
+  await verifyCaptcha(c.env, body.captchaId, body.captchaInput)
   const account = normalizeAccount(body.account)
   const password = normalizePassword(body.password)
 
@@ -268,7 +249,7 @@ auth.post('/logout', async (c) => {
 })
 
 // 找回密码第一步：校验账号后下发验证码。
-// 演示环境没有接短信通道，验证码明文写入 D1 供站长查询，接口不返回。
+// 演示环境没有接短信通道，验证码明文写入 KV 供站长查询，接口不返回。
 auth.post('/sms-code', async (c) => {
   const body = await readJsonObject(c)
   const account = normalizeAccount(body.account)
@@ -278,13 +259,9 @@ auth.post('/sms-code', async (c) => {
     .first<{ id: number }>()
   if (!user) throw new ApiError(404, 'ACCOUNT_NOT_FOUND', '该账号尚未注册')
 
-  const previous = await c.env.DB.prepare(
-    'SELECT created_at FROM password_reset_codes WHERE account = ?',
-  )
-    .bind(account)
-    .first<{ created_at: string }>()
+  const previous = await getCode(c.env, 'reset', account)
   if (previous) {
-    const elapsed = Date.now() - Date.parse(previous.created_at)
+    const elapsed = Date.now() - previous.createdAt
     const wait = RESET_CODE_RESEND_SECONDS * 1000 - elapsed
     if (wait > 0) {
       throw new ApiError(429, 'CODE_TOO_FREQUENT', '验证码发送过于频繁，请稍后再试', {
@@ -297,21 +274,14 @@ auth.post('/sms-code', async (c) => {
     .toString()
     .padStart(6, '0')
   const codeHash = await sha256Hex(`${account}:${code}`)
-  const now = new Date()
-  const expiresAt = new Date(now.getTime() + RESET_CODE_TTL_SECONDS * 1000).toISOString()
-
-  await c.env.DB.prepare(
-    `INSERT INTO password_reset_codes (account, code_hash, code, expires_at, attempts, created_at)
-     VALUES (?, ?, ?, ?, 0, ?)
-     ON CONFLICT(account) DO UPDATE SET
-       code_hash = excluded.code_hash,
-       code = excluded.code,
-       expires_at = excluded.expires_at,
-       attempts = 0,
-       created_at = excluded.created_at`,
-  )
-    .bind(account, codeHash, code, expiresAt, now.toISOString())
-    .run()
+  const now = Date.now()
+  await putCode(c.env, 'reset', account, {
+    hash: codeHash,
+    code,
+    expiresAt: now + RESET_CODE_TTL_SECONDS * 1000,
+    createdAt: now,
+    attempts: 0,
+  })
 
   return c.json({ ok: true, expiresInSeconds: RESET_CODE_TTL_SECONDS })
 })
@@ -326,28 +296,20 @@ auth.post('/reset-password', async (c) => {
     throw new ApiError(400, 'VALIDATION_ERROR', '请输入 6 位数字验证码', { field: 'code' })
   }
 
-  const row = await c.env.DB.prepare(
-    'SELECT code_hash, expires_at, attempts FROM password_reset_codes WHERE account = ?',
-  )
-    .bind(account)
-    .first<{ code_hash: string; expires_at: string; attempts: number }>()
-  if (!row) throw new ApiError(400, 'CODE_INVALID', '请先获取验证码')
+  const record = await getCode(c.env, 'reset', account)
+  if (!record) throw new ApiError(400, 'CODE_INVALID', '请先获取验证码')
 
-  if (Date.parse(row.expires_at) <= Date.now()) {
-    await c.env.DB.prepare('DELETE FROM password_reset_codes WHERE account = ?').bind(account).run()
+  if (record.expiresAt <= Date.now()) {
+    await deleteCode(c.env, 'reset', account)
     throw new ApiError(400, 'CODE_EXPIRED', '验证码已过期，请重新获取')
   }
-  if (row.attempts >= MAX_RESET_ATTEMPTS) {
+  if (record.attempts >= MAX_RESET_ATTEMPTS) {
     throw new ApiError(429, 'CODE_LOCKED', '验证码尝试次数过多，请重新获取')
   }
 
   const expected = await sha256Hex(`${account}:${code}`)
-  if (!timingSafeEqual(expected, row.code_hash)) {
-    await c.env.DB.prepare(
-      'UPDATE password_reset_codes SET attempts = attempts + 1 WHERE account = ?',
-    )
-      .bind(account)
-      .run()
+  if (!timingSafeEqual(expected, record.hash)) {
+    await putCode(c.env, 'reset', account, { ...record, attempts: record.attempts + 1 })
     throw new ApiError(400, 'CODE_INVALID', '验证码不正确')
   }
 
@@ -367,8 +329,8 @@ auth.post('/reset-password', async (c) => {
     c.env.DB.prepare(
       'UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL',
     ).bind(now, user.id),
-    c.env.DB.prepare('DELETE FROM password_reset_codes WHERE account = ?').bind(account),
   ])
+  await deleteCode(c.env, 'reset', account)
 
   // 重置后所有旧会话失效，浏览器里的 Cookie 一并清掉
   clearAuthCookies(c, c.env)
@@ -446,6 +408,31 @@ auth.delete('/me', requireAuth, async (c) => {
   )
   if (!matched) throw new ApiError(401, 'INVALID_PASSWORD', '密码不正确')
 
+  // 账号删除会级联清空数据，先取出关联的图片 KV 键，稍后一并删除
+  const [avatarRow, photoRows, wishRows, replyRows] = await Promise.all([
+    c.env.DB.prepare('SELECT avatar_key FROM profiles WHERE user_id = ?')
+      .bind(userId)
+      .first<{ avatar_key: string | null }>(),
+    c.env.DB.prepare('SELECT storage_key FROM photos WHERE owner_id = ?')
+      .bind(userId)
+      .all<{ storage_key: string | null }>(),
+    c.env.DB.prepare('SELECT avatar_key, image_key FROM wishes WHERE user_id = ?')
+      .bind(userId)
+      .all<{ avatar_key: string | null; image_key: string | null }>(),
+    c.env.DB.prepare(
+      `SELECT image_key FROM wish_replies
+       WHERE user_id = ? OR wish_id IN (SELECT id FROM wishes WHERE user_id = ?)`,
+    )
+      .bind(userId, userId)
+      .all<{ image_key: string | null }>(),
+  ])
+  const imageKeys = [
+    avatarRow?.avatar_key ?? null,
+    ...photoRows.results.map((r) => r.storage_key),
+    ...wishRows.results.flatMap((r) => [r.avatar_key, r.image_key]),
+    ...replyRows.results.map((r) => r.image_key),
+  ]
+
   // 按依赖顺序清理：先删互动与回复，再删祝福/照片/消息，最后删账号本身
   await c.env.DB.batch([
     c.env.DB.prepare(
@@ -503,16 +490,21 @@ auth.delete('/me', requireAuth, async (c) => {
 
     c.env.DB.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').bind(userId),
     c.env.DB.prepare('DELETE FROM profiles WHERE user_id = ?').bind(userId),
-    c.env.DB.prepare('DELETE FROM register_codes WHERE account = ?').bind(account),
-    c.env.DB.prepare('DELETE FROM password_reset_codes WHERE account = ?').bind(account),
     c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(userId),
+  ])
+
+  // 清理 KV 里的图片与验证码，避免孤儿对象
+  await deleteImages(c.env, imageKeys)
+  await Promise.all([
+    deleteCode(c.env, 'reg', account),
+    deleteCode(c.env, 'reset', account),
   ])
 
   clearAuthCookies(c, c.env)
   return c.json({ ok: true })
 })
 
-// 上传头像：存 D1 BLOB，返回带版本参数的访问地址
+// 上传头像：图片存 KV，返回带版本参数的访问地址
 auth.post('/me/avatar', requireAuth, async (c) => {
   const { id, account } = c.get('user')
 
@@ -535,16 +527,19 @@ auth.post('/me/avatar', requireAuth, async (c) => {
   }
 
   const bytes = await file.arrayBuffer()
+  const avatarKey = await putImage(c.env, 'avatar', bytes)
 
-  const old = await c.env.DB.prepare('SELECT nickname, signature FROM profiles WHERE user_id = ?')
+  const old = await c.env.DB.prepare(
+    'SELECT nickname, signature, avatar_key FROM profiles WHERE user_id = ?',
+  )
     .bind(id)
-    .first<{ nickname: string; signature: string }>()
+    .first<{ nickname: string; signature: string; avatar_key: string | null }>()
 
   await c.env.DB.prepare(
-    `INSERT INTO profiles (user_id, nickname, signature, avatar_bytes, avatar_mime, updated_at)
+    `INSERT INTO profiles (user_id, nickname, signature, avatar_key, avatar_mime, updated_at)
      VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET
-       avatar_bytes = excluded.avatar_bytes,
+       avatar_key = excluded.avatar_key,
        avatar_mime = excluded.avatar_mime,
        updated_at = excluded.updated_at`,
   )
@@ -552,11 +547,16 @@ auth.post('/me/avatar', requireAuth, async (c) => {
       id,
       old?.nickname ?? account,
       old?.signature ?? '',
-      bytes,
+      avatarKey,
       file.type,
       new Date().toISOString(),
     )
     .run()
+
+  // 换新图后删除旧图，避免 KV 堆积
+  if (old?.avatar_key && old.avatar_key !== avatarKey) {
+    await deleteImages(c.env, [old.avatar_key])
+  }
 
   const user = await getPublicUser(c.env.DB, id)
   if (!user) throw new ApiError(401, 'UNAUTHORIZED', '账号不存在')
@@ -584,7 +584,7 @@ async function getPublicUser(db: D1Database, userId: number): Promise<PublicUser
   const row = await db
     .prepare(
       `SELECT u.id, u.account, p.nickname, p.signature,
-              (p.avatar_bytes IS NOT NULL AND p.avatar_mime IS NOT NULL) AS has_avatar,
+              (p.avatar_key IS NOT NULL AND p.avatar_mime IS NOT NULL) AS has_avatar,
               p.updated_at
        FROM users u LEFT JOIN profiles p ON p.user_id = u.id
        WHERE u.id = ?`,
@@ -659,7 +659,7 @@ function createCaptchaSvg(answer: string): string {
 
 // 校验图形验证码：一次性使用，取出后即删除；过期或答案不一致都视为失败
 async function verifyCaptcha(
-  db: D1Database,
+  env: Env,
   captchaId: unknown,
   captchaInput: unknown,
 ): Promise<void> {
@@ -669,27 +669,23 @@ async function verifyCaptcha(
     throw new ApiError(400, 'CAPTCHA_INVALID', '请输入 4 位图形验证码', { field: 'captcha' })
   }
 
-  const row = await db
-    .prepare('SELECT answer_hash, expires_at FROM captcha_challenges WHERE id = ?')
-    .bind(id)
-    .first<{ answer_hash: string; expires_at: string }>()
-  await db.prepare('DELETE FROM captcha_challenges WHERE id = ?').bind(id).run()
-
-  if (!row || Date.parse(row.expires_at) <= Date.now()) {
+  // 取出即删除，保证一次性使用
+  const answerHash = await takeCaptcha(env, id)
+  if (!answerHash) {
     throw new ApiError(400, 'CAPTCHA_INVALID', '图形验证码已失效，请刷新后重试', {
       field: 'captcha',
     })
   }
   const expected = await sha256Hex(`${id}:${input}`)
-  if (!timingSafeEqual(expected, row.answer_hash)) {
+  if (!timingSafeEqual(expected, answerHash)) {
     throw new ApiError(400, 'CAPTCHA_INVALID', '图形验证码不正确', { field: 'captcha' })
   }
 }
 
 // 校验短信验证码：过期、次数超限、答案不一致都视为失败；成功后立即删除，一次性使用
 async function verifySmsCode(
-  db: D1Database,
-  table: 'password_reset_codes' | 'register_codes',
+  env: Env,
+  kind: CodeKind,
   account: string,
   value: unknown,
 ): Promise<void> {
@@ -698,30 +694,24 @@ async function verifySmsCode(
     throw new ApiError(400, 'VALIDATION_ERROR', '请输入 6 位数字验证码', { field: 'code' })
   }
 
-  const row = await db
-    .prepare(`SELECT code_hash, expires_at, attempts FROM ${table} WHERE account = ?`)
-    .bind(account)
-    .first<{ code_hash: string; expires_at: string; attempts: number }>()
-  if (!row) throw new ApiError(400, 'CODE_INVALID', '请先获取验证码')
+  const record = await getCode(env, kind, account)
+  if (!record) throw new ApiError(400, 'CODE_INVALID', '请先获取验证码')
 
-  if (Date.parse(row.expires_at) <= Date.now()) {
-    await db.prepare(`DELETE FROM ${table} WHERE account = ?`).bind(account).run()
+  if (record.expiresAt <= Date.now()) {
+    await deleteCode(env, kind, account)
     throw new ApiError(400, 'CODE_EXPIRED', '验证码已过期，请重新获取')
   }
-  if (row.attempts >= MAX_RESET_ATTEMPTS) {
+  if (record.attempts >= MAX_RESET_ATTEMPTS) {
     throw new ApiError(429, 'CODE_LOCKED', '验证码尝试次数过多，请重新获取')
   }
 
   const expected = await sha256Hex(`${account}:${code}`)
-  if (!timingSafeEqual(expected, row.code_hash)) {
-    await db
-      .prepare(`UPDATE ${table} SET attempts = attempts + 1 WHERE account = ?`)
-      .bind(account)
-      .run()
+  if (!timingSafeEqual(expected, record.hash)) {
+    await putCode(env, kind, account, { ...record, attempts: record.attempts + 1 })
     throw new ApiError(400, 'CODE_INVALID', '验证码不正确')
   }
 
-  await db.prepare(`DELETE FROM ${table} WHERE account = ?`).bind(account).run()
+  await deleteCode(env, kind, account)
 }
 
 async function readJsonObject(c: Context<AppEnv>): Promise<Record<string, unknown>> {

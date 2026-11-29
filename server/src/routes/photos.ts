@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { AppEnv, AuthUser } from '../lib/env'
 import { ApiError } from '../lib/errors'
-import { blobToBytes } from '../lib/db'
+import { deleteImages, getImage, putImage } from '../lib/storage'
 import { cachedJson } from '../lib/cache'
 import { broadcast } from '../lib/realtime'
 import { optionalAuth, requireAuth } from '../middleware/auth'
@@ -82,7 +82,7 @@ photos.get('/', optionalAuth, async (c) => {
   return viewer ? produce() : cachedJson(c, produce)
 })
 
-// 上传照片：登录用户可用，图片 BLOB 直接存 D1
+// 上传照片：登录用户可用，图片二进制存 KV，D1 只存键与 MIME
 photos.post('/', requireAuth, async (c) => {
   const { id: userId, account } = c.get('user')
 
@@ -106,15 +106,19 @@ photos.post('/', requireAuth, async (c) => {
   const description = normalizeDescription(form.get('description'))
 
   const bytes = await file.arrayBuffer()
+  const storageKey = await putImage(c.env, 'photo', bytes)
   const row = await c.env.DB.prepare(
-    `INSERT INTO photos (owner_id, content_bytes, content_mime, description)
+    `INSERT INTO photos (owner_id, storage_key, content_mime, description)
      VALUES (?, ?, ?, ?)
      RETURNING id, description, created_at, owner_id`,
   )
-    .bind(userId, bytes, file.type, description)
+    .bind(userId, storageKey, file.type, description)
     .first<Omit<PhotoRow, 'account'>>()
 
-  if (!row) throw new ApiError(500, 'INTERNAL', '照片保存失败')
+  if (!row) {
+    await deleteImages(c.env, [storageKey])
+    throw new ApiError(500, 'INTERNAL', '照片保存失败')
+  }
   broadcast(c, { type: 'album', action: 'created', actor: userId })
   return c.json({ ok: true, photo: toPhotoDto({ ...row, account }, false, []) }, 201)
 })
@@ -208,7 +212,7 @@ photos.post('/:id/comments', requireAuth, async (c) => {
   if (!photo) throw new ApiError(404, 'PHOTO_NOT_FOUND', '照片不存在')
 
   const profile = await c.env.DB.prepare(
-    'SELECT nickname, avatar_bytes IS NOT NULL AS has_avatar FROM profiles WHERE user_id = ?',
+    'SELECT nickname, avatar_key IS NOT NULL AS has_avatar FROM profiles WHERE user_id = ?',
   )
     .bind(userId)
     .first<{ nickname: string | null; has_avatar: number }>()
@@ -265,17 +269,21 @@ photos.delete('/:id', requireAuth, async (c) => {
   const { id: userId } = c.get('user')
   const photoId = parseId(c.req.param('id'))
 
-  const result = await c.env.DB.prepare(
-    'DELETE FROM photos WHERE id = ? AND owner_id = ?',
+  const owner = await c.env.DB.prepare(
+    'SELECT storage_key FROM photos WHERE id = ? AND owner_id = ?',
   )
     .bind(photoId, userId)
-    .run()
-
-  if (result.meta.changes === 0) {
+    .first<{ storage_key: string | null }>()
+  if (!owner) {
     throw new ApiError(404, 'PHOTO_NOT_FOUND', '照片不存在或无权删除')
   }
+
+  await c.env.DB.prepare('DELETE FROM photos WHERE id = ? AND owner_id = ?')
+    .bind(photoId, userId)
+    .run()
   await c.env.DB.prepare('DELETE FROM photo_likes WHERE photo_id = ?').bind(photoId).run()
   await c.env.DB.prepare('DELETE FROM photo_comments WHERE photo_id = ?').bind(photoId).run()
+  await deleteImages(c.env, [owner.storage_key])
   broadcast(c, { type: 'album', action: 'deleted', actor: userId })
   return c.json({ ok: true })
 })
@@ -283,16 +291,17 @@ photos.delete('/:id', requireAuth, async (c) => {
 // 公开读取图片：游客浏览与下载都走这里
 photos.get('/:id/file', async (c) => {
   const photoId = parseId(c.req.param('id'))
-  const row = await c.env.DB.prepare('SELECT content_bytes, content_mime FROM photos WHERE id = ?')
+  const row = await c.env.DB.prepare('SELECT storage_key, content_mime FROM photos WHERE id = ?')
     .bind(photoId)
-    .first<{ content_bytes: unknown; content_mime: string | null }>()
-  if (!row?.content_bytes || !row.content_mime) throw new ApiError(404, 'PHOTO_NOT_FOUND', '照片不存在')
+    .first<{ storage_key: string | null; content_mime: string | null }>()
+  const bytes = await getImage(c.env, row?.storage_key ?? null)
+  if (!bytes || !row?.content_mime) throw new ApiError(404, 'PHOTO_NOT_FOUND', '照片不存在')
 
   const headers = new Headers({
     'content-type': row.content_mime,
     'cache-control': 'public, max-age=31536000, immutable',
   })
-  return new Response(blobToBytes(row.content_bytes), { headers })
+  return new Response(bytes, { headers })
 })
 
 function toPhotoDto(
@@ -354,7 +363,7 @@ async function loadComments(
   const { results } = await db
     .prepare(
       `SELECT c.id, c.photo_id, c.user_id, c.name, c.content, c.created_at, u.account,
-              p.avatar_bytes IS NOT NULL AS has_avatar
+              p.avatar_key IS NOT NULL AS has_avatar
        FROM photo_comments c
        JOIN users u ON u.id = c.user_id
        LEFT JOIN profiles p ON p.user_id = c.user_id

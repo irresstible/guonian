@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { AppEnv, AuthUser } from '../lib/env'
 import { ApiError } from '../lib/errors'
-import { blobToBytes } from '../lib/db'
+import { deleteImages, getImage, putImage } from '../lib/storage'
 import { cachedJson } from '../lib/cache'
 import { broadcast } from '../lib/realtime'
 import { optionalAuth, requireAuth } from '../middleware/auth'
@@ -67,8 +67,8 @@ async function loadReplies(db: D1Database, wishIds: number[]): Promise<Map<numbe
   const { results } = await db
     .prepare(
       `SELECT r.id, r.wish_id, r.user_id, r.name, r.content, r.created_at,
-              u.account, p.avatar_bytes IS NOT NULL AS has_avatar,
-              r.image_bytes IS NOT NULL AS has_image
+              u.account, p.avatar_key IS NOT NULL AS has_avatar,
+              r.image_key IS NOT NULL AS has_image
        FROM wish_replies r
        JOIN users u ON u.id = r.user_id
        LEFT JOIN profiles p ON p.user_id = r.user_id
@@ -271,8 +271,8 @@ wishes.get('/', optionalAuth, async (c) => {
 
     const { results } = await c.env.DB.prepare(
       `SELECT w.id, w.name, w.content, w.created_at, w.user_id, w.is_anonymous,
-              w.avatar_snapshot IS NOT NULL AS has_avatar,
-              w.image_bytes IS NOT NULL AS has_image, u.account,
+              w.avatar_key IS NOT NULL AS has_avatar,
+              w.image_key IS NOT NULL AS has_image, u.account,
               (SELECT COUNT(*) FROM wish_replies r WHERE r.wish_id = w.id) AS reply_count,
               (SELECT COUNT(*) FROM wish_reactions x WHERE x.wish_id = w.id) AS reaction_count
        FROM wishes w LEFT JOIN users u ON u.id = w.user_id
@@ -346,8 +346,8 @@ wishes.get('/mine', requireAuth, async (c) => {
 
   const { results } = await c.env.DB.prepare(
     `SELECT w.id, w.name, w.content, w.created_at, w.user_id, w.is_anonymous,
-            w.avatar_snapshot IS NOT NULL AS has_avatar,
-            w.image_bytes IS NOT NULL AS has_image
+            w.avatar_key IS NOT NULL AS has_avatar,
+            w.image_key IS NOT NULL AS has_image
      FROM wishes w
      WHERE w.user_id = ?
      ORDER BY w.id DESC
@@ -471,31 +471,33 @@ wishes.get('/replies/mine', requireAuth, async (c) => {
 // 公开读取祝福的头像快照（不随用户改头像而变化）
 wishes.get('/:id/avatar', async (c) => {
   const wishId = parseId(c.req.param('id'))
-  const row = await c.env.DB.prepare('SELECT avatar_snapshot, avatar_mime FROM wishes WHERE id = ?')
+  const row = await c.env.DB.prepare('SELECT avatar_key, avatar_mime FROM wishes WHERE id = ?')
     .bind(wishId)
-    .first<{ avatar_snapshot: unknown; avatar_mime: string | null }>()
-  if (!row?.avatar_snapshot || !row.avatar_mime) throw new ApiError(404, 'NOT_FOUND', '头像不存在')
+    .first<{ avatar_key: string | null; avatar_mime: string | null }>()
+  const bytes = await getImage(c.env, row?.avatar_key ?? null)
+  if (!bytes || !row?.avatar_mime) throw new ApiError(404, 'NOT_FOUND', '头像不存在')
 
   const headers = new Headers({
     'content-type': row.avatar_mime,
     'cache-control': 'public, max-age=31536000, immutable',
   })
-  return new Response(blobToBytes(row.avatar_snapshot), { headers })
+  return new Response(bytes, { headers })
 })
 
 // 公开读取祝福附带的动图
 wishes.get('/:id/image', async (c) => {
   const wishId = parseId(c.req.param('id'))
-  const row = await c.env.DB.prepare('SELECT image_bytes, image_mime FROM wishes WHERE id = ?')
+  const row = await c.env.DB.prepare('SELECT image_key, image_mime FROM wishes WHERE id = ?')
     .bind(wishId)
-    .first<{ image_bytes: unknown; image_mime: string | null }>()
-  if (!row?.image_bytes || !row.image_mime) throw new ApiError(404, 'NOT_FOUND', '动图不存在')
+    .first<{ image_key: string | null; image_mime: string | null }>()
+  const bytes = await getImage(c.env, row?.image_key ?? null)
+  if (!bytes || !row?.image_mime) throw new ApiError(404, 'NOT_FOUND', '动图不存在')
 
   const headers = new Headers({
     'content-type': row.image_mime,
     'cache-control': 'public, max-age=31536000, immutable',
   })
-  return new Response(blobToBytes(row.image_bytes), { headers })
+  return new Response(bytes, { headers })
 })
 
 // 公开读取回复附带的动图
@@ -503,57 +505,66 @@ wishes.get('/:id/replies/:replyId/image', async (c) => {
   const wishId = parseId(c.req.param('id'))
   const replyId = parseId(c.req.param('replyId'))
   const row = await c.env.DB.prepare(
-    'SELECT image_bytes, image_mime FROM wish_replies WHERE id = ? AND wish_id = ?',
+    'SELECT image_key, image_mime FROM wish_replies WHERE id = ? AND wish_id = ?',
   )
     .bind(replyId, wishId)
-    .first<{ image_bytes: unknown; image_mime: string | null }>()
-  if (!row?.image_bytes || !row.image_mime) throw new ApiError(404, 'NOT_FOUND', '动图不存在')
+    .first<{ image_key: string | null; image_mime: string | null }>()
+  const bytes = await getImage(c.env, row?.image_key ?? null)
+  if (!bytes || !row?.image_mime) throw new ApiError(404, 'NOT_FOUND', '动图不存在')
 
   const headers = new Headers({
     'content-type': row.image_mime,
     'cache-control': 'public, max-age=31536000, immutable',
   })
-  return new Response(blobToBytes(row.image_bytes), { headers })
+  return new Response(bytes, { headers })
 })
 
 // 发布祝福：昵称与头像由服务端按当前资料生成快照；匿名发布不保存身份信息
 wishes.post('/', requireAuth, async (c) => {
   const { id: userId, account } = c.get('user')
   const { content, image, anonymous } = await readContentInput(c)
-  const imageBytes = image ? await image.arrayBuffer() : null
+  const imageKey = image ? await putImage(c.env, 'wish', await image.arrayBuffer()) : null
   const imageMime = image?.type ?? null
 
   const profile = await c.env.DB.prepare(
-    'SELECT nickname, avatar_bytes, avatar_mime FROM profiles WHERE user_id = ?',
+    'SELECT nickname, avatar_key, avatar_mime FROM profiles WHERE user_id = ?',
   )
     .bind(userId)
-    .first<{ nickname: string | null; avatar_bytes: ArrayBuffer | null; avatar_mime: string | null }>()
+    .first<{ nickname: string | null; avatar_key: string | null; avatar_mime: string | null }>()
 
   const name = anonymous ? '匿名祝福' : (profile?.nickname ?? account)
-  const avatarBytes = anonymous ? null : (profile?.avatar_bytes ?? null)
+  // 头像快照：复制一份当前头像到独立键，保证后续改头像不影响历史祝福
+  let avatarKey: string | null = null
+  if (!anonymous && profile?.avatar_key && profile.avatar_mime) {
+    const avatarBytes = await getImage(c.env, profile.avatar_key)
+    if (avatarBytes) avatarKey = await putImage(c.env, 'wish-avatar', avatarBytes)
+  }
   const avatarMime = anonymous ? null : (profile?.avatar_mime ?? null)
   const row = await c.env.DB.prepare(
-    `INSERT INTO wishes (user_id, name, avatar_snapshot, avatar_mime, is_anonymous, content, image_bytes, image_mime)
+    `INSERT INTO wishes (user_id, name, avatar_key, avatar_mime, is_anonymous, content, image_key, image_mime)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      RETURNING id, name, content, created_at, user_id`,
   )
     .bind(
       userId,
       name,
-      avatarBytes,
+      avatarKey,
       avatarMime,
       anonymous ? 1 : 0,
       content,
-      imageBytes,
+      imageKey,
       imageMime,
     )
     .first<{ id: number; name: string; content: string; created_at: string; user_id: number | null }>()
 
-  if (!row) throw new ApiError(500, 'INTERNAL', '祝福发布失败')
+  if (!row) {
+    await deleteImages(c.env, [imageKey, avatarKey])
+    throw new ApiError(500, 'INTERNAL', '祝福发布失败')
+  }
   const mentions = await resolveMentionIds(c.env.DB, userId, content)
   await saveWishMentions(c.env.DB, row.id, mentions)
   broadcast(c, { type: 'wish', action: 'created', actor: userId })
-  const hasAvatar = !anonymous && Boolean(profile?.avatar_bytes && profile?.avatar_mime)
+  const hasAvatar = Boolean(avatarKey)
   return c.json({
     ok: true,
     wish: {
@@ -599,8 +610,8 @@ wishes.patch('/:id', requireAuth, async (c) => {
 
   const row = await c.env.DB.prepare(
     `SELECT w.id, w.name, w.content, w.created_at, w.user_id, w.is_anonymous,
-            w.avatar_snapshot IS NOT NULL AS has_avatar,
-            w.image_bytes IS NOT NULL AS has_image, u.account
+            w.avatar_key IS NOT NULL AS has_avatar,
+            w.image_key IS NOT NULL AS has_image, u.account
      FROM wishes w LEFT JOIN users u ON u.id = w.user_id
      WHERE w.id = ?`,
   )
@@ -651,7 +662,7 @@ wishes.post('/:id/replies', requireAuth, async (c) => {
   const { id: userId, account } = c.get('user')
   const wishId = parseId(c.req.param('id'))
   const { content, image } = await readContentInput(c, MAX_REPLY_LENGTH, '回复内容')
-  const imageBytes = image ? await image.arrayBuffer() : null
+  const imageKey = image ? await putImage(c.env, 'reply', await image.arrayBuffer()) : null
   const imageMime = image?.type ?? null
 
   const wish = await c.env.DB.prepare('SELECT user_id FROM wishes WHERE id = ?')
@@ -663,21 +674,24 @@ wishes.post('/:id/replies', requireAuth, async (c) => {
   }
 
   const profile = await c.env.DB.prepare(
-    'SELECT nickname, avatar_bytes IS NOT NULL AS has_avatar FROM profiles WHERE user_id = ?',
+    'SELECT nickname, avatar_key IS NOT NULL AS has_avatar FROM profiles WHERE user_id = ?',
   )
     .bind(userId)
     .first<{ nickname: string | null; has_avatar: number }>()
 
   const name = profile?.nickname ?? account
   const row = await c.env.DB.prepare(
-    `INSERT INTO wish_replies (wish_id, user_id, name, content, image_bytes, image_mime)
+    `INSERT INTO wish_replies (wish_id, user_id, name, content, image_key, image_mime)
      VALUES (?, ?, ?, ?, ?, ?)
      RETURNING id, name, content, created_at`,
   )
-    .bind(wishId, userId, name, content, imageBytes, imageMime)
+    .bind(wishId, userId, name, content, imageKey, imageMime)
     .first<{ id: number; name: string; content: string; created_at: string }>()
 
-  if (!row) throw new ApiError(500, 'INTERNAL', '回复发布失败')
+  if (!row) {
+    await deleteImages(c.env, [imageKey])
+    throw new ApiError(500, 'INTERNAL', '回复发布失败')
+  }
   const mentions = await resolveMentionIds(c.env.DB, userId, content)
   await saveReplyMentions(c.env.DB, row.id, mentions)
   broadcast(c, { type: 'wish', action: 'updated', actor: userId })
@@ -706,18 +720,21 @@ wishes.delete('/:id/replies/:replyId', requireAuth, async (c) => {
   const wishId = parseId(c.req.param('id'))
   const replyId = parseId(c.req.param('replyId'))
 
-  const result = await c.env.DB.prepare(
-    'DELETE FROM wish_replies WHERE id = ? AND wish_id = ? AND user_id = ?',
+  const reply = await c.env.DB.prepare(
+    'SELECT image_key FROM wish_replies WHERE id = ? AND wish_id = ? AND user_id = ?',
   )
     .bind(replyId, wishId, userId)
-    .run()
-
-  if (result.meta.changes === 0) {
+    .first<{ image_key: string | null }>()
+  if (!reply) {
     throw new ApiError(404, 'REPLY_NOT_FOUND', '回复不存在或无权撤回')
   }
+  await c.env.DB.prepare('DELETE FROM wish_replies WHERE id = ? AND wish_id = ? AND user_id = ?')
+    .bind(replyId, wishId, userId)
+    .run()
   await c.env.DB.prepare('DELETE FROM wish_reply_mentions WHERE reply_id = ?')
     .bind(replyId)
     .run()
+  await deleteImages(c.env, [reply.image_key])
   broadcast(c, { type: 'wish', action: 'updated', actor: userId })
   return c.json({ ok: true })
 })
@@ -783,15 +800,24 @@ wishes.delete('/:id', requireAuth, async (c) => {
   const { id: userId } = c.get('user')
   const wishId = parseId(c.req.param('id'))
 
-  // 先按发布者校验并删除祝福，再清理关联数据，避免无权用户清空他人的回复/回应
-  const result = await c.env.DB.prepare('DELETE FROM wishes WHERE id = ? AND user_id = ?')
+  // 先按发布者校验并取出需清理的图片键，再删除数据
+  const owned = await c.env.DB.prepare(
+    'SELECT avatar_key, image_key FROM wishes WHERE id = ? AND user_id = ?',
+  )
     .bind(wishId, userId)
-    .run()
-
-  if (result.meta.changes === 0) {
+    .first<{ avatar_key: string | null; image_key: string | null }>()
+  if (!owned) {
     throw new ApiError(404, 'WISH_NOT_FOUND', '祝福不存在或无权删除')
   }
+  const { results: replyImages } = await c.env.DB.prepare(
+    'SELECT image_key FROM wish_replies WHERE wish_id = ?',
+  )
+    .bind(wishId)
+    .all<{ image_key: string | null }>()
 
+  await c.env.DB.prepare('DELETE FROM wishes WHERE id = ? AND user_id = ?')
+    .bind(wishId, userId)
+    .run()
   await c.env.DB.prepare('DELETE FROM wish_reactions WHERE wish_id = ?').bind(wishId).run()
   await c.env.DB.prepare(
     'DELETE FROM wish_reply_mentions WHERE reply_id IN (SELECT id FROM wish_replies WHERE wish_id = ?)',
@@ -800,6 +826,11 @@ wishes.delete('/:id', requireAuth, async (c) => {
     .run()
   await c.env.DB.prepare('DELETE FROM wish_replies WHERE wish_id = ?').bind(wishId).run()
   await c.env.DB.prepare('DELETE FROM wish_mentions WHERE wish_id = ?').bind(wishId).run()
+  await deleteImages(c.env, [
+    owned.avatar_key,
+    owned.image_key,
+    ...replyImages.map((r) => r.image_key),
+  ])
   broadcast(c, { type: 'wish', action: 'deleted', actor: userId })
   return c.json({ ok: true })
 })

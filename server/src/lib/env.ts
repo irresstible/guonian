@@ -6,8 +6,10 @@ export interface AuthUser {
 }
 
 export interface Env {
-  // D1：业务数据 + 图片 BLOB
+  // D1：业务数据 + 图片元数据（二进制在 KV）
   DB: D1Database
+  // KV：图片二进制 + 验证码等短 TTL 数据
+  KV: KVNamespace
   // Durable Objects：聊天房间
   CHAT_ROOM: DurableObjectNamespace
   // Durable Objects：全局实时广播中心

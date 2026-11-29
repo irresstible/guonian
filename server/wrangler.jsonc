@@ -7,6 +7,14 @@
   "observability": {
     "enabled": true
   },
+  // KV：图片二进制（img:*）+ 验证码等短 TTL 数据（captcha:* / code:*）
+  // 上线前执行 `wrangler kv namespace create newyears-kv`，把返回的 id 填到下面
+  "kv_namespaces": [
+    {
+      "binding": "KV",
+      "id": "42606fc9f5174603b585241a9244fbc8"
+    }
+  ],
   // D1：本地开发会写入 .wrangler/state；上线前用 `wrangler d1 create newyears-db`
   // 并把返回的 database_id 填到下面
   "d1_databases": [
