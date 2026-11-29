@@ -9,7 +9,7 @@ interface DanmakuItem {
   lane: number
 }
 
-const POLL_INTERVAL = 15000
+const POLL_INTERVAL = 8000
 const RELEASE_INTERVAL = 1400
 const ITEM_LIFETIME = 10000
 const LANES = 2
@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
       <span
         v-for="item in active"
         :key="item.id"
-        class="danmaku-item absolute rounded-full bg-white/90 px-3 py-1 text-xs whitespace-nowrap text-ink-600 shadow-sm ring-1 ring-black/5"
+        class="wish-danmaku-item absolute rounded-full bg-white/90 px-3 py-1 text-xs whitespace-nowrap text-ink-600 shadow-sm ring-1 ring-black/5"
         :style="{ top: `${item.lane * 24 + 6}px` }"
       >
         {{ item.text }}
@@ -95,8 +95,9 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
-<style scoped>
-@keyframes danmaku-move {
+<style>
+/* 关键帧放全局，避免 scoped 处理影响动画名，确保弹幕一定横向滚动 */
+@keyframes wish-danmaku-move {
   from {
     transform: translateX(0);
   }
@@ -105,9 +106,9 @@ onBeforeUnmount(() => {
   }
 }
 
-.danmaku-item {
+.wish-danmaku-item {
   left: 100%;
-  animation: danmaku-move 9s linear forwards;
+  animation: wish-danmaku-move 9s linear forwards;
   will-change: transform;
 }
 </style>

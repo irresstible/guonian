@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // computed：展示名/筛选项；nextTick：发布后滚动定位；onMounted：进入页面拉取列表
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 // ElMessage：发布/删除的轻提示；ElMessageBox：删除前二次确认
 import { ElMessage, ElMessageBox } from 'element-plus'
 // 动图入口使用图片图标
@@ -31,6 +31,7 @@ const route = useRoute()
 onMounted(async () => {
   await wishStore.load().catch(() => ElMessage.error('祝福加载失败，请稍后重试'))
   if (user.isLoggedIn) wishStore.loadMine().catch(() => undefined)
+  knownTopId.value = wishStore.wishes[0]?.id ?? 0
   focusSharedWish()
 })
 
@@ -72,6 +73,31 @@ const keyword = ref('')
 const listRef = ref<HTMLElement>()
 // 刚发布的祝福 id：短暂高亮，帮助用户定位
 const highlightId = ref<number | null>(null)
+
+// 记录当前列表顶部 id：实时新增祝福时据此判断是否需要滚动展示
+const knownTopId = ref(0)
+
+// 实时新祝福：停留在列表顶部时自动滚动到新条目并高亮，避免只看到内容突然刷新
+watch(
+  () => wishStore.wishes[0]?.id ?? 0,
+  async (id) => {
+    const previous = knownTopId.value
+    knownTopId.value = Math.max(knownTopId.value, id)
+    if (!previous || !id || id <= previous) return
+    // 自己刚发布时已由 publishWish 处理，避免重复滚动
+    if (highlightId.value !== null) return
+    if (filter.value !== 'latest' || keyword.value.trim()) return
+    if (window.scrollY > 240) return
+    highlightId.value = id
+    await nextTick()
+    listRef.value
+      ?.querySelector<HTMLElement>(`[data-wish-id="${id}"]`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    window.setTimeout(() => {
+      if (highlightId.value === id) highlightId.value = null
+    }, 1800)
+  },
+)
 
 // 动图附件：本地预览，发布成功后清空
 const imageFile = ref<File | null>(null)
@@ -170,8 +196,9 @@ const appendEmoji = (emoji: string) => {
   content.value += emoji
 }
 
-// 插入 @好友：追加到输入内容末尾，超过字数上限则忽略
+// 插入 @好友：已存在同一 @ 时跳过，避免接龙里重复出现同一个人
 const appendMention = (mention: string) => {
+  if (content.value.includes(mention)) return
   if (content.value.length + mention.length > 120) return
   content.value += mention
 }
@@ -215,12 +242,11 @@ const publishWish = async () => {
 }
 
 // 是否是本人发布的祝福：优先用服务端返回的 mine，兼容旧数据回退到账号比对
-const isMine = (wish: Wish) =>
-  wish.mine ?? (!!wish.owner && wish.owner === user.account)
+const isMine = (wish: Wish) => wish.mine ?? (!!wish.owner && wish.owner === user.account)
 
-// 本人可管理；登录用户可回复他人的祝福（匿名祝福同样可回复）
+// 本人可管理；登录用户都可回复（包括自己的祝福，方便接龙）
 const canManage = (wish: Wish) => user.isLoggedIn && isMine(wish)
-const canReply = (wish: Wish) => user.isLoggedIn && !isMine(wish)
+const canReply = () => user.isLoggedIn
 
 // 删除自己发布的祝福
 const removeWish = async (wish: Wish) => {
@@ -295,8 +321,7 @@ const removeWish = async (wish: Wish) => {
           <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
             <p class="text-xs text-ink-400">
               <template v-if="user.isLoggedIn">
-                将以「{{ anonymous ? '匿名祝福' : displayName }}」的身份发布 · Ctrl + Enter
-                快速发布
+                将以「{{ anonymous ? '匿名祝福' : displayName }}」的身份发布 · Ctrl + Enter 快速发布
               </template>
               <template v-else>
                 <RouterLink to="/login" class="text-brand-600">登录</RouterLink>
@@ -417,7 +442,7 @@ const removeWish = async (wish: Wish) => {
           :wish="wish"
           :data-wish-id="wish.id"
           :can-manage="canManage(wish)"
-          :can-reply="canReply(wish)"
+          :can-reply="canReply()"
           :account="user.account"
           :highlighted="highlightId === wish.id"
           class="mb-4"
@@ -429,10 +454,7 @@ const removeWish = async (wish: Wish) => {
       <EmptyState v-else class="mt-4" icon="ChatLineSquare" :text="emptyText" />
 
       <!-- 分页：只在「全部」页签展示，每页 WISH_PAGE_SIZE 条 -->
-      <div
-        v-if="filter === 'latest' && wishStore.total"
-        class="mt-6 flex justify-center"
-      >
+      <div v-if="filter === 'latest' && wishStore.total" class="mt-6 flex justify-center">
         <el-pagination
           background
           layout="prev, pager, next"

@@ -107,14 +107,22 @@ const appendReplyEmoji = (emoji: string) => {
   replyText.value += emoji
 }
 
-// 插入 @好友：追加到回复内容末尾，超过字数上限则忽略
+// 插入 @好友：已存在同一 @ 时跳过，避免接龙里重复出现同一个人
 const appendReplyMention = (mention: string) => {
+  if (replyText.value.includes(mention)) return
   if (replyText.value.length + mention.length > 120) return
   replyText.value += mention
 }
 
+// 回车发送：输入法组合中不触发，避免中文选词时误发；提交中也不重复发送
+const onReplyEnter = (event: KeyboardEvent) => {
+  if (event.isComposing) return
+  submitReply()
+}
+
 // 回复提交：回车或点发送，成功后就地追加到当前卡片
 const submitReply = async () => {
+  if (submitting.value) return
   const text = replyText.value.trim()
   if (!text && !replyImage.value) {
     ElMessage.warning('请写下回复或选择一张动图')
@@ -276,7 +284,13 @@ const shareWish = async () => {
     <!-- 操作栏：分享常驻；本人显示编辑/删除，非本人显示回复 -->
     <div class="mt-3 flex items-center justify-end gap-1 border-t border-line pt-2">
       <el-button link size="small" @click="shareWish">分享</el-button>
-      <el-button v-if="editable && canManage" link type="primary" size="small" @click="emit('edit', wish)">
+      <el-button
+        v-if="editable && canManage"
+        link
+        type="primary"
+        size="small"
+        @click="emit('edit', wish)"
+      >
         编辑
       </el-button>
       <el-button v-if="canManage" link type="danger" size="small" @click="emit('remove', wish)">
@@ -291,7 +305,11 @@ const shareWish = async () => {
     <div v-if="replying" class="mt-2">
       <!-- 动图预览：发送前可移除 -->
       <div v-if="replyPreview" class="relative mb-2 inline-block">
-        <img :src="replyPreview" alt="回复动图预览" class="max-h-32 rounded-lg ring-1 ring-black/5" />
+        <img
+          :src="replyPreview"
+          alt="回复动图预览"
+          class="max-h-32 rounded-lg ring-1 ring-black/5"
+        />
         <button
           type="button"
           class="absolute -top-2 -right-2 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-black/60 text-xs text-white transition hover:bg-black/75"
@@ -308,7 +326,7 @@ const shareWish = async () => {
           maxlength="120"
           show-word-limit
           placeholder="写下你的回复，可 @ 上一位，回车发送"
-          @keyup.enter="submitReply"
+          @keyup.enter="onReplyEnter"
         />
         <input
           ref="replyImageInput"

@@ -163,8 +163,16 @@ export const useWishStore = defineStore('wish', () => {
   // 回复祝福：回复追加到对应祝福下，与当前登录账号绑定，可附带动图
   const addReply = async (wishId: number, content: string, image?: File | null): Promise<void> => {
     const { reply } = await createReply(wishId, content, image)
-    const target = wishes.value.find((item) => item.id === wishId)
-    if (target) target.replies = [...target.replies, toReply(reply)]
+    const next = toReply(reply)
+    // 按 id 去重，避免重复提交或实时刷新造成同一楼层重复
+    const append = (list: Wish[]) => {
+      const target = list.find((item) => item.id === wishId)
+      if (target && !target.replies.some((item) => item.id === next.id)) {
+        target.replies = [...target.replies, next]
+      }
+    }
+    append(wishes.value)
+    append(myWishes.value)
   }
 
   // 撤回回复：仅回复作者本人能撤回
@@ -190,12 +198,31 @@ export const useWishStore = defineStore('wish', () => {
     if (mineTarget) apply(mineTarget)
   }
 
-  // 实时刷新：他人发布/回复/回应后，保持当前排序与页码重拉（跳过边缘缓存）
+  // 实时刷新：他人发布/回复/回应后，保持当前排序与页码重拉；
+  // 就地合并同 id 的对象并复用引用，避免整列表重新挂载造成画面跳动
   const syncFromRealtime = async () => {
     if (!loaded || loading.value) return
     loading.value = true
     try {
-      await fetchPage(page.value, true)
+      const offset = (page.value - 1) * WISH_PAGE_SIZE
+      const data = await fetchWishes({
+        limit: WISH_PAGE_SIZE,
+        offset,
+        sort: sort.value,
+        fresh: true,
+      })
+      const incoming = data.wishes.map(toWish)
+      const byId = new Map(wishes.value.map((item) => [item.id, item]))
+      wishes.value = incoming.map((item) => {
+        const existing = byId.get(item.id)
+        if (!existing) return item
+        Object.assign(existing, item)
+        return existing
+      })
+      total.value =
+        typeof data.total === 'number'
+          ? data.total
+          : offset + incoming.length + (data.hasMore ? 1 : 0)
     } finally {
       loading.value = false
     }

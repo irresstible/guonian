@@ -665,13 +665,11 @@ wishes.post('/:id/replies', requireAuth, async (c) => {
   const imageKey = image ? await putImage(c.env, 'reply', await image.arrayBuffer()) : null
   const imageMime = image?.type ?? null
 
-  const wish = await c.env.DB.prepare('SELECT user_id FROM wishes WHERE id = ?')
+  // 只校验祝福存在；发布者本人也可以回复自己帖子下的回复，方便接龙互动
+  const wish = await c.env.DB.prepare('SELECT id FROM wishes WHERE id = ?')
     .bind(wishId)
-    .first<{ user_id: number | null }>()
+    .first<{ id: number }>()
   if (!wish) throw new ApiError(404, 'WISH_NOT_FOUND', '祝福不存在')
-  if (wish.user_id === userId) {
-    throw new ApiError(403, 'REPLY_FORBIDDEN', '不能回复自己发布的祝福')
-  }
 
   const profile = await c.env.DB.prepare(
     'SELECT nickname, avatar_key IS NOT NULL AS has_avatar FROM profiles WHERE user_id = ?',
