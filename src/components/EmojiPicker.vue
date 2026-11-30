@@ -4,6 +4,8 @@ import { nextTick, onBeforeUnmount, ref } from 'vue'
 import 'emoji-picker-element'
 import zhCN from 'emoji-picker-element/i18n/zh_CN.js'
 import zhEmojiDataUrl from 'emoji-picker-element-data/zh/emojibase/data.json?url'
+// 自绘线性图标：替换原来的 emoji 触发按钮
+import AppIcon from '@/components/AppIcon.vue'
 
 // 小尺寸用于回复框等紧凑场景
 const props = withDefaults(defineProps<{ small?: boolean }>(), { small: false })
@@ -50,12 +52,12 @@ onBeforeUnmount(() => {
     <template #reference>
       <button
         type="button"
-        class="flex shrink-0 cursor-pointer items-center justify-center rounded-full leading-none transition hover:bg-black/5"
-        :class="props.small ? 'h-6 w-6 text-sm' : 'h-8 w-8 text-base'"
+        class="flex shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-500 leading-none transition hover:bg-canvas hover:text-ink-700"
+        :class="props.small ? 'h-6 w-6' : 'h-8 w-8'"
         title="插入表情"
         aria-label="插入表情"
       >
-        😊
+        <AppIcon name="smile" :size="props.small ? 15 : 17" />
       </button>
     </template>
     <div ref="host" class="min-h-85 w-full" />

@@ -17,13 +17,14 @@ import type { AlbumPhoto } from '@/types'
 import PageShell from '@/components/PageShell.vue'
 import PhotoGrid from '@/components/PhotoGrid.vue'
 import PhotoLightbox from '@/components/PhotoLightbox.vue'
+import EmptyState from '@/components/EmptyState.vue'
 
 const user = useUserStore()
 const album = useAlbumStore()
 
 // 相册分页：按页切片展示，用户中心「我的相册」仍使用完整列表
-// 每页 11 张，加上上传/登录占位格正好 12 格，2/3/4 列都能整齐排满
-const PHOTO_PAGE_SIZE = 11
+// 上传入口已上移到工具行，网格为纯照片，每页固定 12 张
+const PHOTO_PAGE_SIZE = 12
 const page = ref(1)
 
 const pagedPhotos = computed(() => {
@@ -213,63 +214,65 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
 </script>
 
 <template>
-  <PageShell variant="gradient" title="新年相册" subtitle="记录年味瞬间，点开照片可查看大图">
-    <!-- 标题栏右侧：照片总数 -->
+  <PageShell title="新年相册" subtitle="记录瞬间，点开照片可查看大图">
+    <!-- 工具行右侧：照片总数 + 上传入口 -->
     <template #actions>
-      <span class="text-sm text-ink-500">共 {{ album.photos.length }} 张照片</span>
+      <span class="text-sm text-ink-400 tabular-nums">共 {{ album.photos.length }} 张</span>
+      <el-upload
+        v-if="user.isLoggedIn"
+        action="#"
+        :auto-upload="false"
+        :show-file-list="false"
+        multiple
+        accept="image/*"
+        class="inline-flex"
+        :on-change="handleFileChange"
+      >
+        <el-button type="primary" :loading="uploading">
+          {{ uploading ? `上传中 ${uploadProgress}%` : '上传照片' }}
+        </el-button>
+      </el-upload>
+      <el-button v-else type="primary" tag="RouterLink" to="/login">登录后上传</el-button>
     </template>
+
+    <!-- 上传进度条：跟随队列 -->
+    <el-progress
+      v-if="uploading && uploadProgress > 0"
+      :percentage="uploadProgress"
+      :show-text="false"
+      :stroke-width="5"
+      class="mt-5 w-56"
+    />
 
     <!-- 相册公开浏览：未登录也能查看照片，上传/编辑/删除需登录 -->
     <PhotoGrid
+      v-if="album.photos.length"
       class="mt-8"
       :photos="pagedPhotos"
       @open="openLightbox"
       @edit="openEdit"
       @remove="removePhoto"
       @download="downloadPhoto"
-    >
-      <template #prepend>
-        <!-- 已登录：上传入口；未登录：引导登录 -->
-        <el-upload
-          v-if="user.isLoggedIn"
-          action="#"
-          :auto-upload="false"
-          :show-file-list="false"
-          multiple
-          accept="image/*"
-          class="block w-full"
-          :on-change="handleFileChange"
-        >
-          <button
-            type="button"
-            class="flex aspect-square w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gold-200 bg-gold-50/70 text-gold-600 transition hover:border-gold-400 hover:bg-gold-50 disabled:cursor-wait"
-            :disabled="uploading"
-          >
-            <template v-if="uploading">
-              <span class="text-sm">上传中 {{ uploadProgress }}%</span>
-              <el-progress
-                :percentage="uploadProgress"
-                :show-text="false"
-                :stroke-width="6"
-                class="w-24"
-              />
-            </template>
-            <template v-else>
-              <el-icon :size="28"><Upload /></el-icon>
-              <span class="text-sm">上传照片</span>
-            </template>
-          </button>
-        </el-upload>
-        <RouterLink
-          v-else
-          to="/login"
-          class="flex aspect-square w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gold-200 bg-gold-50/70 text-gold-600 transition hover:border-gold-400 hover:bg-gold-50"
-        >
-          <el-icon :size="28"><Upload /></el-icon>
-          <span class="text-sm">登录后上传</span>
-        </RouterLink>
-      </template>
-    </PhotoGrid>
+    />
+
+    <!-- 空相册：独立空态，不再用虚线占位格 -->
+    <EmptyState v-else class="mt-8" icon="Picture" text="还没有照片，上传第一张吧">
+      <el-upload
+        v-if="user.isLoggedIn"
+        action="#"
+        :auto-upload="false"
+        :show-file-list="false"
+        multiple
+        accept="image/*"
+        class="inline-flex"
+        :on-change="handleFileChange"
+      >
+        <el-button type="primary">上传照片</el-button>
+      </el-upload>
+      <RouterLink v-else to="/login">
+        <el-button type="primary">登录后上传</el-button>
+      </RouterLink>
+    </EmptyState>
 
     <!-- 分页：超过一页时显示，翻页后回到顶部 -->
     <div v-if="album.photos.length > PHOTO_PAGE_SIZE" class="mt-8 flex justify-center">
@@ -282,14 +285,6 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
         @current-change="scrollToTop"
       />
     </div>
-
-    <p v-if="!album.photos.length" class="mt-6 text-center text-sm text-ink-500">
-      {{
-        user.isLoggedIn
-          ? '还没有照片，点「上传照片」添加第一张'
-          : '还没有照片，登录后可以上传第一张'
-      }}
-    </p>
 
     <!-- 大图预览 -->
     <PhotoLightbox

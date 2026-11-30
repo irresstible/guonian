@@ -22,14 +22,14 @@ const banners = [
 <template>
   <!-- 轮播容器：外层只负责水平内边距与无障碍焦点；内层用 aspect-[4/3] 让框体比例严格等于图片比例，避免留白/变形 -->
   <section
-    class="mx-auto w-full max-w-3xl px-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-red-300"
+    class="mx-auto w-full max-w-3xl px-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
     tabindex="0"
     aria-label="新年图集轮播，可使用左右方向键切换"
     @keydown.left.prevent="carouselRef?.prev()"
     @keydown.right.prevent="carouselRef?.next()"
   >
     <!-- max-w-[736px]：4:3 下高度恰好 552px，与原最大高度一致；移动端则自适应收窄 -->
-    <div class="relative mx-auto aspect-4/3 w-full max-w-184 overflow-hidden rounded-2xl shadow-lg">
+    <div class="relative mx-auto aspect-4/3 w-full max-w-184 overflow-hidden rounded-2xl border border-line">
       <!-- absolute inset-0：让 carousel 拿到确定高度，容器上的 height:100% 才能解析（父级 auto 时百分比会塌陷为 0） -->
       <el-carousel
         ref="carouselRef"

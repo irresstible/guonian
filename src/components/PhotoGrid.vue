@@ -55,7 +55,7 @@ const emit = defineEmits<{
       <!-- 点击图片打开灯箱预览 -->
       <button
         type="button"
-        class="block w-full cursor-pointer overflow-hidden rounded-2xl bg-gold-50 text-left"
+        class="block w-full cursor-pointer overflow-hidden rounded-xl bg-canvas text-left"
         :aria-label="`查看照片：${photo.description || '未命名照片'}`"
         @click="emit('open', photo)"
       >

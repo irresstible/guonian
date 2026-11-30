@@ -1,77 +1,63 @@
 @import 'tailwindcss';
 
-/* 全局配色令牌：中国红 + 暖金 + 米白纸感，页面与组件统一从这里取色
-   static：即使某个色值只被纯 CSS 引用，也始终输出对应变量 */
+/* 全局令牌：「暖瓷」体系——瓷灰中性底座 + 单一朱色强调。
+   令牌按用途命名：中性层承担绝大多数像素，accent 只做强调，语义色独立。
+   节日红金整体退场，未来「新年皮肤」通过覆盖这层变量实现。 */
 @theme static {
-  /* 品牌红：主按钮、强调数字、未读角标 */
-  --color-brand-50: #fbf3f2;
-  --color-brand-100: #f7e3e1;
-  --color-brand-200: #efc8c4;
-  --color-brand-300: #e3a39d;
-  --color-brand-400: #d2756d;
-  --color-brand-500: #c25047;
-  --color-brand-600: #ab3b32;
-  --color-brand-700: #8c2f28;
-  --color-brand-800: #742923;
-  --color-brand-900: #622520;
+  /* 中性层 */
+  --color-canvas: #f6f5f2;
+  --color-surface: #ffffff;
+  --color-line: #e5e1db;
+  --color-ink-900: #211f1c;
+  --color-ink-800: #2f2b28;
+  --color-ink-700: #45403a;
+  --color-ink-600: #56504a;
+  --color-ink-500: #6e6862;
+  --color-ink-400: #8d8680;
+  --color-ink-300: #a8a19a;
+  --color-ink-200: #c2bcb4;
 
-  /* 暖金：点缀、渐变收尾、次级强调 */
-  --color-gold-50: #fbf6ec;
-  --color-gold-100: #f5e9d0;
-  --color-gold-200: #ebd3a4;
-  --color-gold-300: #dfb877;
-  --color-gold-400: #cea050;
-  --color-gold-500: #b9853c;
-  --color-gold-600: #9a6a30;
-  --color-gold-700: #7a5228;
+  /* 强调色：朱。填充用 accent，文字一律用 accent-strong（对 canvas 约 7:1） */
+  --color-accent: #b04435;
+  --color-accent-strong: #8f3327;
+  --color-accent-soft: #f7ebe8;
 
-  /* 中性色：米白画布、暖色分隔线、暖灰文字 */
-  --color-canvas: #fdf8f1;
-  --color-line: #f1e6d9;
-  --color-ink-900: #2d2420;
-  --color-ink-800: #3a2f29;
-  --color-ink-700: #4e423b;
-  --color-ink-600: #63554c;
-  --color-ink-500: #77675e;
-  --color-ink-400: #9b8b81;
-  --color-ink-300: #bcaea5;
+  /* 语义色：不复用 accent */
+  --color-success: #17a34a;
+  --color-warning: #a16207;
+  --color-danger: #d14343;
 }
 
-/* Element Plus 主题色跟随品牌红，Tabs、输入框聚焦等不再出现默认蓝色 */
+/* Element Plus 主色跟随朱色，Tabs、输入框聚焦、开关等全部随之统一 */
 :root {
-  --el-color-primary: var(--color-brand-600);
-  --el-color-primary-light-3: #ca5b52;
-  --el-color-primary-light-5: #dca49e;
-  --el-color-primary-light-7: #ecc9c5;
-  --el-color-primary-light-8: #f3dbd8;
-  --el-color-primary-light-9: #f9edec;
-  --el-color-primary-dark-2: #942f27;
+  --el-color-primary: var(--color-accent);
+  --el-color-primary-light-3: #c26a5e;
+  --el-color-primary-light-5: #d49187;
+  --el-color-primary-light-7: #e5bab3;
+  --el-color-primary-light-8: #efd2cd;
+  --el-color-primary-light-9: #f7ebe8;
+  --el-color-primary-dark-2: #8f3327;
 }
 
-/* 全站主按钮统一为红金渐变，排除文字按钮、链接按钮和朴素按钮 */
-.el-button.el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
-  border: 0;
-  color: #fff;
-  background-image: linear-gradient(to right, var(--color-brand-600), var(--color-gold-400));
-  box-shadow: 0 6px 16px rgba(171, 59, 50, 0.28);
+/* 全站字体与底色：系统 CJK 栈，瓷灰画布 */
+body {
+  font-family:
+    'PingFang SC',
+    'HarmonyOS Sans SC',
+    'Source Han Sans SC',
+    'Noto Sans SC',
+    'Microsoft YaHei UI',
+    system-ui,
+    sans-serif;
+  background-color: var(--color-canvas);
+  color: var(--color-ink-900);
+  -webkit-font-smoothing: antialiased;
 }
 
-.el-button.el-button--primary:not(.is-link):not(.is-text):not(.is-plain):hover,
-.el-button.el-button--primary:not(.is-link):not(.is-text):not(.is-plain):focus {
-  color: #fff;
-  background-image: linear-gradient(to right, var(--color-brand-700), var(--color-gold-500));
-}
-
-.el-button.el-button--primary:not(.is-link):not(.is-text):not(.is-plain).is-disabled {
-  color: #fff;
-  background-image: linear-gradient(to right, var(--color-brand-200), var(--color-gold-200));
-  box-shadow: none;
-}
-
-/* 键盘聚焦时给出清晰轮廓，鼠标点击不显示 */
+/* 键盘聚焦给出清晰轮廓，鼠标点击不显示 */
 a:focus-visible,
 button:not(.el-button):focus-visible {
-  outline: 2px solid var(--color-brand-400);
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
   border-radius: 6px;
 }

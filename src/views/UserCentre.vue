@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// computed：展示名/我的祝福；reactive：资料表单；ref：页签与弹窗；onMounted：拉取祝福
+// computed：展示名/我的祝福；reactive：资料表单；ref：分段导航与弹窗；onMounted：拉取祝福
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 // ElMessage 轻提示；ElMessageBox 删除前二次确认
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -13,11 +13,11 @@ import { useChatStore } from '@/stores/chat'
 import { compressImageToBlob } from '@/utils/image'
 // 接口错误：展示后端返回的具体原因（如文件过大、格式不支持）
 import { ApiRequestError } from '@/api/http'
-// 我的回复：用户中心「我的回复」页签
+// 我的回复：用户中心「我的回复」分段
 import { fetchMyReplies } from '@/api/wish'
 import type { MyReplyDto } from '@/api/wish'
 import type { AlbumPhoto, Wish } from '@/types'
-// 公共组件：页面外框（含标题）、祝福卡片、照片网格与灯箱
+// 公共组件：页面外框（工具行标题）、祝福卡片、照片网格与灯箱
 import PageShell from '@/components/PageShell.vue'
 import WishCard from '@/components/WishCard.vue'
 import PhotoGrid from '@/components/PhotoGrid.vue'
@@ -73,6 +73,15 @@ const initial = computed(() => displayName.value.slice(0, 1))
 const myWishes = computed(() => wishStore.myWishes)
 // 我的相册：只看本人上传的照片
 const myPhotos = computed(() => album.photos.filter((photo) => photo.owner === user.account))
+
+// 分段导航：数量实时跟随数据变化
+const segments = computed(() => [
+  { key: 'wish', label: `我的祝福（${myWishes.value.length}）` },
+  { key: 'album', label: `我的相册（${myPhotos.value.length}）` },
+  { key: 'reply', label: `我的回复（${myReplies.value.length}）` },
+  { key: 'friend', label: `我的好友（${chat.friends.length}）` },
+  { key: 'profile', label: '资料设置' },
+])
 
 // ---------- 个人资料 ----------
 const profileForm = reactive({
@@ -394,41 +403,32 @@ const confirmDeleteAccount = async () => {
 </script>
 
 <template>
-  <PageShell variant="gradient" title="用户中心" subtitle="管理资料、祝福、相册与好友">
-    <!-- 资料头图：封面 + 头像 + 昵称签名 + 统计 -->
-    <section
-      class="mt-6 overflow-hidden rounded-3xl border border-line bg-white/90 shadow-md shadow-gold-200/40"
-    >
-      <div class="h-28 bg-linear-to-r from-brand-600 via-brand-500 to-gold-400"></div>
-      <div class="px-6 pb-6">
-        <div class="-mt-10 flex flex-wrap items-end justify-between gap-4">
-          <div class="flex min-w-0 items-end gap-4">
-            <el-avatar
-              :size="80"
-              :src="profileForm.avatar || undefined"
-              :alt="displayName"
-              class="shrink-0 ring-4 ring-white"
-            >
-              {{ initial }}
-            </el-avatar>
-            <div class="min-w-0 pb-1">
-              <p class="truncate text-lg font-semibold text-ink-900">{{ displayName }}</p>
-              <p class="text-xs text-ink-400">@{{ user.account }}</p>
-              <p class="mt-1 truncate text-sm text-ink-500">
-                {{ user.profile.signature || '还没有个性签名' }}
-              </p>
-            </div>
-          </div>
-          <div class="flex gap-2 pb-1">
-            <el-button size="small" @click="activeTab = 'profile'">编辑资料</el-button>
-            <el-button size="small" @click="logout">退出登录</el-button>
+  <PageShell title="用户中心" subtitle="管理资料、祝福、相册与好友">
+    <!-- 双栏：左个人卡 + 右内容区 -->
+    <div class="mt-6 grid items-start gap-6 lg:grid-cols-[280px_1fr]">
+      <!-- 个人卡 -->
+      <aside class="rounded-2xl border border-line bg-surface p-5">
+        <div class="flex items-center gap-4">
+          <el-avatar :size="64" :src="profileForm.avatar || undefined" :alt="displayName">
+            {{ initial }}
+          </el-avatar>
+          <div class="min-w-0">
+            <p class="truncate text-lg font-semibold text-ink-900">{{ displayName }}</p>
+            <p class="text-xs text-ink-400">@{{ user.account }}</p>
           </div>
         </div>
+        <p class="mt-3 text-sm leading-relaxed text-ink-500">
+          {{ user.profile.signature || '还没有个性签名' }}
+        </p>
 
-        <!-- 数据概览：点击跳到对应页签 -->
-        <div class="mt-5 grid grid-cols-3 divide-x divide-line rounded-2xl bg-gold-50/70 py-3">
-          <button type="button" class="cursor-pointer px-2 text-center" @click="activeTab = 'wish'">
-            <p class="text-lg font-semibold text-brand-600">{{ myWishes.length }}</p>
+        <!-- 数据概览：点击跳到对应分段 -->
+        <div class="mt-4 grid grid-cols-3 divide-x divide-line rounded-xl bg-canvas py-3">
+          <button
+            type="button"
+            class="cursor-pointer px-2 text-center"
+            @click="activeTab = 'wish'"
+          >
+            <p class="text-lg font-semibold text-ink-900 tabular-nums">{{ myWishes.length }}</p>
             <p class="text-xs text-ink-500">我的祝福</p>
           </button>
           <button
@@ -436,7 +436,7 @@ const confirmDeleteAccount = async () => {
             class="cursor-pointer px-2 text-center"
             @click="activeTab = 'album'"
           >
-            <p class="text-lg font-semibold text-brand-600">{{ myPhotos.length }}</p>
+            <p class="text-lg font-semibold text-ink-900 tabular-nums">{{ myPhotos.length }}</p>
             <p class="text-xs text-ink-500">我的照片</p>
           </button>
           <button
@@ -444,26 +444,48 @@ const confirmDeleteAccount = async () => {
             class="cursor-pointer px-2 text-center"
             @click="activeTab = 'friend'"
           >
-            <p class="text-lg font-semibold text-brand-600">{{ chat.friends.length }}</p>
+            <p class="text-lg font-semibold text-ink-900 tabular-nums">{{ chat.friends.length }}</p>
             <p class="text-xs text-ink-500">聊天好友</p>
           </button>
         </div>
-      </div>
-    </section>
 
-    <!-- 内容页签 -->
-    <section
-      class="mt-6 rounded-3xl border border-line bg-white/90 p-6 shadow-md shadow-gold-200/40"
-    >
-      <el-tabs v-model="activeTab">
+        <div class="mt-4 flex gap-2">
+          <el-button size="small" class="flex-1" @click="activeTab = 'profile'">
+            编辑资料
+          </el-button>
+          <el-button size="small" class="flex-1" @click="logout">退出登录</el-button>
+        </div>
+      </aside>
+
+      <!-- 内容区 -->
+      <section class="min-w-0 rounded-2xl border border-line bg-surface p-5 md:p-6">
+        <!-- 分段导航：横向分段控件，替代 el-tabs -->
+        <div class="flex gap-1 overflow-x-auto rounded-xl bg-canvas p-1">
+          <button
+            v-for="seg in segments"
+            :key="seg.key"
+            type="button"
+            class="shrink-0 cursor-pointer rounded-lg px-3.5 py-1.5 text-sm transition"
+            :class="
+              activeTab === seg.key
+                ? 'bg-surface font-medium text-ink-900 shadow-sm'
+                : 'text-ink-500 hover:text-ink-700'
+            "
+            :aria-current="activeTab === seg.key ? 'true' : undefined"
+            @click="activeTab = seg.key"
+          >
+            {{ seg.label }}
+          </button>
+        </div>
+
         <!-- 我的祝福 -->
-        <el-tab-pane label="我的祝福" name="wish">
+        <div v-show="activeTab === 'wish'" class="mt-5">
           <div class="flex gap-2">
             <el-input
               v-model="newWish"
               maxlength="120"
               show-word-limit
-              placeholder="写一条新的新年祝福…"
+              placeholder="写一条新的祝福…"
               @keyup.enter="addWish"
             />
             <el-button type="primary" @click="addWish">发布</el-button>
@@ -484,49 +506,42 @@ const confirmDeleteAccount = async () => {
           <p v-else class="mt-10 text-center text-sm text-ink-400">
             你还没有发布祝福，写一条试试吧
           </p>
-        </el-tab-pane>
+        </div>
 
         <!-- 我的相册 -->
-        <el-tab-pane :label="`我的相册（${myPhotos.length}）`" name="album">
+        <div v-show="activeTab === 'album'" class="mt-5">
+          <div class="mb-4 flex justify-end">
+            <el-upload
+              action="#"
+              :auto-upload="false"
+              :show-file-list="false"
+              multiple
+              accept="image/*"
+              class="inline-flex"
+              :on-change="handlePhotoChange"
+            >
+              <el-button type="primary" size="small">上传照片</el-button>
+            </el-upload>
+          </div>
           <PhotoGrid
             :photos="myPhotos"
             @open="openLightbox"
             @edit="openPhotoEdit"
             @remove="removePhoto"
             @download="downloadPhoto"
-          >
-            <template #prepend>
-              <el-upload
-                action="#"
-                :auto-upload="false"
-                :show-file-list="false"
-                multiple
-                accept="image/*"
-                class="block w-full"
-                :on-change="handlePhotoChange"
-              >
-                <button
-                  type="button"
-                  class="flex aspect-square w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gold-200 bg-gold-50/70 text-gold-600 transition hover:border-gold-400 hover:bg-gold-50"
-                >
-                  <el-icon :size="28"><Upload /></el-icon>
-                  <span class="text-sm">上传照片</span>
-                </button>
-              </el-upload>
-            </template>
-          </PhotoGrid>
+          />
           <p v-if="!myPhotos.length" class="mt-6 text-center text-sm text-ink-400">
             还没有照片，点「上传照片」添加第一张
           </p>
-        </el-tab-pane>
+        </div>
 
         <!-- 我的回复 -->
-        <el-tab-pane :label="`我的回复（${myReplies.length}）`" name="reply">
-          <div v-if="myReplies.length" class="mt-2 space-y-3">
+        <div v-show="activeTab === 'reply'" class="mt-5">
+          <div v-if="myReplies.length" class="space-y-3">
             <article
               v-for="reply in myReplies"
               :key="reply.id"
-              class="rounded-2xl border border-line bg-gold-50/40 p-4"
+              class="rounded-xl border border-line bg-canvas p-4"
             >
               <div class="flex items-center justify-between gap-3 text-xs text-ink-400">
                 <span class="truncate">回复了《{{ reply.wishContent }}》</span>
@@ -535,22 +550,22 @@ const confirmDeleteAccount = async () => {
               <p class="mt-2 text-sm leading-relaxed text-ink-800">{{ reply.content }}</p>
               <RouterLink
                 :to="`/wish?wish=${reply.wishId}`"
-                class="mt-2 inline-block text-xs text-brand-600 no-underline hover:text-brand-700"
+                class="mt-2 inline-block text-xs text-accent-strong no-underline hover:underline"
               >
                 查看原祝福
               </RouterLink>
             </article>
           </div>
           <p v-else class="mt-10 text-center text-sm text-ink-400">你还没有回复过别人的祝福</p>
-        </el-tab-pane>
+        </div>
 
         <!-- 我的好友 -->
-        <el-tab-pane :label="`我的好友（${chat.friends.length}）`" name="friend">
-          <ul v-if="chat.friends.length" class="mt-2 space-y-3">
+        <div v-show="activeTab === 'friend'" class="mt-5">
+          <ul v-if="chat.friends.length" class="space-y-3">
             <li
               v-for="friend in chat.friends"
               :key="friend.id"
-              class="flex items-center gap-3 rounded-2xl border border-line bg-white p-4"
+              class="flex items-center gap-3 rounded-xl border border-line bg-surface p-4"
             >
               <el-avatar :size="40">{{ friend.name.slice(0, 1) }}</el-avatar>
               <div class="min-w-0 flex-1">
@@ -566,17 +581,17 @@ const confirmDeleteAccount = async () => {
               />
               <RouterLink
                 to="/chat"
-                class="text-xs text-brand-600 no-underline hover:text-brand-700"
+                class="text-xs text-accent-strong no-underline hover:underline"
               >
                 去聊天
               </RouterLink>
             </li>
           </ul>
           <p v-else class="mt-10 text-center text-sm text-ink-400">还没有好友，去聊天室添加吧</p>
-        </el-tab-pane>
+        </div>
 
         <!-- 资料设置 -->
-        <el-tab-pane label="资料设置" name="profile">
+        <div v-show="activeTab === 'profile'" class="mt-5">
           <div class="flex flex-col gap-6 sm:flex-row sm:items-start">
             <el-upload
               action="#"
@@ -618,7 +633,7 @@ const confirmDeleteAccount = async () => {
                   :rows="3"
                   maxlength="60"
                   show-word-limit
-                  placeholder="写一句新年寄语…"
+                  placeholder="写一句介绍自己的话…"
                 />
               </div>
               <div class="flex justify-end">
@@ -628,7 +643,7 @@ const confirmDeleteAccount = async () => {
           </div>
 
           <!-- 危险操作：注销后数据不可恢复 -->
-          <div class="mt-8 rounded-2xl border border-red-200 bg-red-50/60 p-4">
+          <div class="mt-8 rounded-xl border border-red-200 bg-red-50/60 p-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="min-w-0">
                 <p class="text-sm font-semibold text-red-700">注销账户</p>
@@ -639,9 +654,9 @@ const confirmDeleteAccount = async () => {
               <el-button type="danger" plain @click="openDeleteAccount">注销账户</el-button>
             </div>
           </div>
-        </el-tab-pane>
-      </el-tabs>
-    </section>
+        </div>
+      </section>
+    </div>
 
     <!-- 编辑祝福 -->
     <el-dialog v-model="wishEditVisible" title="编辑祝福" width="440px">
@@ -677,7 +692,7 @@ const confirmDeleteAccount = async () => {
     <!-- 头像裁剪预览：圆形取景，滑块缩放 -->
     <el-dialog v-model="avatarCropVisible" title="调整头像" width="360px" @closed="resetAvatarCrop">
       <div class="flex flex-col items-center gap-4">
-        <div class="h-60 w-60 overflow-hidden rounded-full bg-gold-50 ring-4 ring-gold-100">
+        <div class="h-60 w-60 overflow-hidden rounded-full border border-line bg-canvas">
           <img
             v-if="avatarSource"
             :src="avatarSource"

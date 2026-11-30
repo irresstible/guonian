@@ -7,6 +7,8 @@ export interface WishReplyDto {
   name: string
   content: string
   createdAt: string
+  // 指向的楼层 id：null 表示根楼层
+  parentId: number | null
   // 回复者账号
   author: string | null
   authorId: number
@@ -133,9 +135,12 @@ export const createReply = (
   wishId: number,
   content: string,
   image?: File | null,
+  // 指向的楼层：传了即作为该楼的子回复（多层楼）
+  parentId?: number | null,
 ): Promise<{ ok: true; reply: WishReplyDto }> => {
   const form = new FormData()
   form.set('content', content)
+  if (parentId) form.set('parentId', String(parentId))
   if (image) form.set('image', image)
   return apiRequest<{ ok: true; reply: WishReplyDto }>(`/wishes/${wishId}/replies`, {
     method: 'POST',

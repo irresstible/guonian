@@ -5,7 +5,8 @@ import type { AppEnv } from './env'
 // 带 userIds 时只推送给这些登录用户（聊天等私密事件）
 export interface RealtimeEvent {
   type: 'wish' | 'album' | 'chat' | 'friend'
-  action: 'created' | 'updated' | 'deleted'
+  // typing / nudge 只做即时广播，不落库
+  action: 'created' | 'updated' | 'deleted' | 'revoked' | 'read' | 'typing' | 'nudge'
   // 操作者用户 id，便于客户端识别本人触发
   actor?: number | null
   userIds?: number[]

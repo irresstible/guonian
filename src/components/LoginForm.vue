@@ -125,7 +125,6 @@ const handleSubmit = async () => {
       <el-input
         v-model="form.account"
         placeholder="请输入手机号或账号"
-        class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
       />
     </el-form-item>
 
@@ -135,7 +134,6 @@ const handleSubmit = async () => {
         type="password"
         placeholder="请填写密码"
         show-password
-        class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
         @keyup.enter="handleSubmit"
       />
     </el-form-item>
@@ -146,7 +144,7 @@ const handleSubmit = async () => {
           v-model="form.captcha"
           placeholder="请输入右侧字符"
           maxlength="4"
-          class="[&_.el-input__wrapper]:min-w-0 [&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
+          class="[&_.el-input__wrapper]:min-w-0"
         />
         <!-- v-model:id 同步后端下发的 captchaId，答案由后端校验 -->
         <ImageCaptcha ref="captchaRef" v-model:id="captchaId" />
@@ -169,20 +167,3 @@ const handleSubmit = async () => {
     </div>
   </el-form>
 </template>
-
-<style scoped>
-/* 加深输入文字、占位符和字段名，保证在透明卡片或弹窗中可读 */
-:deep(.el-input__inner) {
-  font-size: 15px;
-  color: #111827;
-}
-
-:deep(.el-input__inner::placeholder) {
-  color: #4b5563;
-}
-
-:deep(.el-form-item__label) {
-  font-weight: 600;
-  color: #111827;
-}
-</style>

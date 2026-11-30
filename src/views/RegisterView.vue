@@ -15,11 +15,7 @@ import { useRouter } from 'vue-router'
 // import type 表示「只导入类型」，编译后整行会被擦除，不会产生任何运行时代码
 import type { FormInstance, FormRules } from 'element-plus'
 
-// 导入图片资源：Vite 会把它处理成最终 URL（生产环境带哈希文件名）
-// 这里拿到的是一个字符串，所以模板里要绑在 style 的 backgroundImage 上，
-// 而不是当作组件使用
-import registerBg from '@/assets/img/register.jpg'
-// 认证页统一布局：背景图 + 半透明卡片
+// 认证页统一布局：分栏式（桌面品牌栏 + 表单区）
 import AuthLayout from '@/components/AuthLayout.vue'
 // 注册接口：服务端先校验短信验证码，再创建账号并直接建立会话
 import { useUserStore } from '@/stores/user'
@@ -187,12 +183,12 @@ const handleSubmit = async () => {
 </script>
 
 <template>
-  <AuthLayout :background="registerBg">
+  <AuthLayout>
     <template #title>
-      <h1 class="text-center text-2xl font-medium text-gray-900">注册账号</h1>
+      <h1 class="text-center text-2xl font-medium text-ink-900">注册账号</h1>
     </template>
     <template #subtitle>
-      <p class="mt-2 text-center text-sm text-gray-700">加入一起过新年，写下你的新年祝福</p>
+      <p class="mt-2 text-center text-sm text-ink-500">加入一起过新年，写下祝福、聊聊近况</p>
     </template>
 
     <el-form
@@ -211,7 +207,6 @@ const handleSubmit = async () => {
           v-model="form.account"
           placeholder="请填写手机号码"
           maxlength="11"
-          class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
         />
       </el-form-item>
 
@@ -220,7 +215,6 @@ const handleSubmit = async () => {
           v-model="form.nickname"
           placeholder="请填写昵称"
           maxlength="12"
-          class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
         />
       </el-form-item>
 
@@ -231,7 +225,6 @@ const handleSubmit = async () => {
           type="password"
           placeholder="请填写密码"
           show-password
-          class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
         />
       </el-form-item>
 
@@ -241,7 +234,6 @@ const handleSubmit = async () => {
           type="password"
           placeholder="请再次填写密码"
           show-password
-          class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
         />
       </el-form-item>
 
@@ -252,11 +244,11 @@ const handleSubmit = async () => {
             v-model="form.smsCode"
             placeholder="请输入验证码"
             maxlength="6"
-            class="[&_.el-input__wrapper]:min-w-0 [&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
+            class="[&_.el-input__wrapper]:min-w-0"
           />
           <button
             type="button"
-            class="shrink-0 cursor-pointer text-sm text-[#576b95] disabled:cursor-not-allowed disabled:text-gray-400"
+            class="shrink-0 cursor-pointer text-sm text-accent-strong disabled:cursor-not-allowed disabled:text-ink-300"
             :disabled="countdown > 0"
             @click="sendSmsCode"
           >
@@ -270,9 +262,9 @@ const handleSubmit = async () => {
         <div class="flex w-full justify-center">
           <el-checkbox v-model="form.agree" class="text-xs">
             我已阅读并同意
-            <a href="#" class="text-[#576b95] no-underline">《用户协议》</a>
+            <a href="#" class="text-accent-strong no-underline">《用户协议》</a>
             和
-            <a href="#" class="text-[#576b95] no-underline">《隐私政策》</a>
+            <a href="#" class="text-accent-strong no-underline">《隐私政策》</a>
           </el-checkbox>
         </div>
       </el-form-item>
@@ -296,13 +288,13 @@ const handleSubmit = async () => {
     <!-- 快捷跳转：登录 / 找回密码 / 返回首页 -->
     <template #footer>
       <div
-        class="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-[#576b95]"
+        class="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-ink-500"
       >
-        <RouterLink to="/login" class="no-underline">立即登录</RouterLink>
-        <span class="text-gray-300">|</span>
-        <RouterLink to="/forgot-password" class="no-underline">找回密码</RouterLink>
-        <span class="text-gray-300">|</span>
-        <RouterLink to="/" class="no-underline">返回首页</RouterLink>
+        <RouterLink to="/login" class="no-underline hover:text-accent-strong">立即登录</RouterLink>
+        <span class="text-ink-200">|</span>
+        <RouterLink to="/forgot-password" class="no-underline hover:text-accent-strong">找回密码</RouterLink>
+        <span class="text-ink-200">|</span>
+        <RouterLink to="/" class="no-underline hover:text-accent-strong">返回首页</RouterLink>
       </div>
     </template>
   </AuthLayout>

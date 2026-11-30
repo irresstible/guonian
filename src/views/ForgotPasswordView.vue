@@ -6,9 +6,8 @@ import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 // 重置成功后回到登录页
 import { useRouter } from 'vue-router'
-// 与登录/注册页共用同一张背景图
-import loginBg from '@/assets/img/login.jpg'
-// 认证页统一布局：背景图 + 半透明卡片
+// 与登录/注册页共用同一套分栏式布局
+// 认证页统一布局：分栏式（桌面品牌栏 + 表单区）
 import AuthLayout from '@/components/AuthLayout.vue'
 // 找回密码：验证码由服务端下发并校验，密码重置写入服务端账号
 import { resetPassword, sendPasswordCode } from '@/api/auth'
@@ -134,12 +133,12 @@ const handleSubmit = async () => {
 </script>
 
 <template>
-  <AuthLayout :background="loginBg">
+  <AuthLayout>
     <template #title>
-      <h1 class="text-center text-2xl font-medium text-gray-900">找回密码</h1>
+      <h1 class="text-center text-2xl font-medium text-ink-900">找回密码</h1>
     </template>
     <template #subtitle>
-      <p class="mt-2 text-center text-sm text-gray-700">通过注册手机号验证身份，设置新的登录密码</p>
+      <p class="mt-2 text-center text-sm text-ink-500">通过注册手机号验证身份，设置新的登录密码</p>
     </template>
 
     <el-form
@@ -157,7 +156,6 @@ const handleSubmit = async () => {
           v-model="form.phone"
           placeholder="请填写注册手机号"
           maxlength="11"
-          class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
         />
       </el-form-item>
 
@@ -167,11 +165,11 @@ const handleSubmit = async () => {
             v-model="form.smsCode"
             placeholder="请输入验证码"
             maxlength="6"
-            class="[&_.el-input__wrapper]:min-w-0 [&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
+            class="[&_.el-input__wrapper]:min-w-0"
           />
           <button
             type="button"
-            class="shrink-0 cursor-pointer text-sm text-[#576b95] disabled:cursor-not-allowed disabled:text-gray-400"
+            class="shrink-0 cursor-pointer text-sm text-accent-strong disabled:cursor-not-allowed disabled:text-ink-300"
             :disabled="countdown > 0"
             @click="sendSmsCode"
           >
@@ -186,7 +184,6 @@ const handleSubmit = async () => {
           type="password"
           placeholder="请填写新密码"
           show-password
-          class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
         />
       </el-form-item>
 
@@ -196,7 +193,6 @@ const handleSubmit = async () => {
           type="password"
           placeholder="请再次填写新密码"
           show-password
-          class="[&_.el-input__wrapper]:bg-transparent [&_.el-input__wrapper]:px-0 [&_.el-input__wrapper]:shadow-none"
         />
       </el-form-item>
 
@@ -218,13 +214,13 @@ const handleSubmit = async () => {
     <!-- 快捷跳转：登录 / 注册 / 返回首页 -->
     <template #footer>
       <div
-        class="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-[#576b95]"
+        class="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-ink-500"
       >
-        <RouterLink to="/login" class="no-underline">返回登录</RouterLink>
-        <span class="text-gray-300">|</span>
-        <RouterLink to="/register" class="no-underline">立即注册</RouterLink>
-        <span class="text-gray-300">|</span>
-        <RouterLink to="/" class="no-underline">返回首页</RouterLink>
+        <RouterLink to="/login" class="no-underline hover:text-accent-strong">返回登录</RouterLink>
+        <span class="text-ink-200">|</span>
+        <RouterLink to="/register" class="no-underline hover:text-accent-strong">立即注册</RouterLink>
+        <span class="text-ink-200">|</span>
+        <RouterLink to="/" class="no-underline hover:text-accent-strong">返回首页</RouterLink>
       </div>
     </template>
   </AuthLayout>

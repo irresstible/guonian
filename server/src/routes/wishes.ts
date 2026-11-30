@@ -36,6 +36,7 @@ interface ReplyRow {
   name: string
   content: string
   created_at: string
+  parent_id: number | null
   account: string | null
   has_avatar: number
   has_image: number
@@ -46,6 +47,8 @@ interface ReplyDto {
   name: string
   content: string
   createdAt: string
+  // 指向的楼层：null 表示根楼层；前端据此构建多层折叠树
+  parentId: number | null
   author: string | null
   authorId: number
   avatarUrl: string | null
@@ -66,7 +69,7 @@ async function loadReplies(db: D1Database, wishIds: number[]): Promise<Map<numbe
   const placeholders = wishIds.map(() => '?').join(', ')
   const { results } = await db
     .prepare(
-      `SELECT r.id, r.wish_id, r.user_id, r.name, r.content, r.created_at,
+      `SELECT r.id, r.wish_id, r.user_id, r.name, r.content, r.created_at, r.parent_id,
               u.account, p.avatar_key IS NOT NULL AS has_avatar,
               r.image_key IS NOT NULL AS has_image
        FROM wish_replies r
@@ -89,6 +92,7 @@ async function loadReplies(db: D1Database, wishIds: number[]): Promise<Map<numbe
       name: r.name,
       content: r.content,
       createdAt: r.created_at,
+      parentId: r.parent_id ?? null,
       author: r.account,
       authorId: r.user_id,
       avatarUrl: r.has_avatar ? `/api/v1/avatars/${r.user_id}` : null,
@@ -665,11 +669,31 @@ wishes.post('/:id/replies', requireAuth, async (c) => {
   const imageKey = image ? await putImage(c.env, 'reply', await image.arrayBuffer()) : null
   const imageMime = image?.type ?? null
 
+  // 可选的 parent 楼层：必须是同一条祝福下的已有回复，否则当作根楼层拒绝
+  const rawParentId = (await c.req.formData()).get('parentId')
+  const parentId = rawParentId ? parseId(String(rawParentId)) : null
+  let parentChecked: number | null = null
+  if (parentId) {
+    const parent = await c.env.DB.prepare(
+      'SELECT wish_id FROM wish_replies WHERE id = ?',
+    )
+      .bind(parentId)
+      .first<{ wish_id: number }>()
+    if (!parent || parent.wish_id !== wishId) {
+      await deleteImages(c.env, [imageKey])
+      throw new ApiError(400, 'REPLY_PARENT_INVALID', '要回复的楼层不存在或已撤回')
+    }
+    parentChecked = parentId
+  }
+
   // 只校验祝福存在；发布者本人也可以回复自己帖子下的回复，方便接龙互动
   const wish = await c.env.DB.prepare('SELECT id FROM wishes WHERE id = ?')
     .bind(wishId)
     .first<{ id: number }>()
-  if (!wish) throw new ApiError(404, 'WISH_NOT_FOUND', '祝福不存在')
+  if (!wish) {
+    await deleteImages(c.env, [imageKey])
+    throw new ApiError(404, 'WISH_NOT_FOUND', '祝福不存在')
+  }
 
   const profile = await c.env.DB.prepare(
     'SELECT nickname, avatar_key IS NOT NULL AS has_avatar FROM profiles WHERE user_id = ?',
@@ -679,11 +703,11 @@ wishes.post('/:id/replies', requireAuth, async (c) => {
 
   const name = profile?.nickname ?? account
   const row = await c.env.DB.prepare(
-    `INSERT INTO wish_replies (wish_id, user_id, name, content, image_key, image_mime)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO wish_replies (wish_id, user_id, name, content, parent_id, image_key, image_mime)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      RETURNING id, name, content, created_at`,
   )
-    .bind(wishId, userId, name, content, imageKey, imageMime)
+    .bind(wishId, userId, name, content, parentChecked, imageKey, imageMime)
     .first<{ id: number; name: string; content: string; created_at: string }>()
 
   if (!row) {

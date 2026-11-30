@@ -75,10 +75,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="relative h-14 overflow-hidden rounded-2xl bg-linear-to-r from-brand-50/90 via-white/80 to-gold-50/90 ring-1 ring-black/5"
+    class="relative h-14 overflow-hidden rounded-xl border border-line bg-surface"
   >
     <span
-      class="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-medium text-brand-600 shadow-sm"
+      class="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 rounded-full bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-500"
     >
       实时祝福
     </span>
@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
       <span
         v-for="item in active"
         :key="item.id"
-        class="wish-danmaku-item absolute rounded-full bg-white/90 px-3 py-1 text-xs whitespace-nowrap text-ink-600 shadow-sm ring-1 ring-black/5"
+        class="wish-danmaku-item absolute rounded-full border border-line bg-surface px-3 py-1 text-xs whitespace-nowrap text-ink-600"
         :style="{ top: `${item.lane * 24 + 6}px` }"
       >
         {{ item.text }}

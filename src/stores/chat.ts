@@ -5,10 +5,16 @@ import {
   fetchChatOverview,
   fetchMessages,
   markChatRead,
+  nudgeFriend,
+  revokeMessage as revokeMessageApi,
+  searchMessages as searchMessagesApi,
   sendChatMessage,
+  sendTyping,
+  toggleFriendMute,
+  toggleFriendPin,
   toggleMessageReaction,
 } from '@/api/chat'
-import type { ChatReactionDto, FriendOverviewDto, MessageDto } from '@/api/chat'
+import type { ChatReactionDto, FriendOverviewDto, MessageDto, SendMessagePayload } from '@/api/chat'
 import { onRealtime, restartRealtime } from '@/realtime'
 import type { RealtimeEvent } from '@/realtime'
 import { useUserStore } from '@/stores/user'
@@ -40,6 +46,13 @@ export const useChatStore = defineStore('chat', () => {
   const loading = ref(false)
   let loaded = false
 
+  // 正在输入 / 拍一拍：瞬时状态，不落库
+  const typingPeerId = ref<number | null>(null)
+  const nudge = ref<{ fromId: number; key: number } | null>(null)
+  let typingTimer: number | undefined
+  let nudgeTimer: number | undefined
+  let lastTypingSentAt = 0
+
   // 服务端消息转前端结构：时间按浏览器本地时区展示
   const toChatMessage = (dto: MessageDto, friendAccount?: string): ChatMessage => {
     const date = new Date(dto.createdAt)
@@ -54,21 +67,32 @@ export const useChatStore = defineStore('chat', () => {
         ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
         : dto.createdAt,
       date: valid ? dayKey(date) : undefined,
+      at: valid ? date.getTime() : undefined,
       reactions: (dto.reactions ?? []).map((item) => ({ ...item })),
+      kind: dto.kind ?? 'text',
+      imageUrl: dto.imageUrl ?? null,
+      revoked: Boolean(dto.revoked),
+      replyTo: dto.replyTo ?? null,
+      mentions: dto.mentions ?? [],
+      read: dto.read,
     }
   }
 
   // 应用好友概览：好友、未读数、最后一条消息
   const applyOverview = (list: FriendOverviewDto[]) => {
-    friends.value = list.map((item) => ({ id: item.id, name: item.name, account: item.account }))
+    friends.value = list.map((item) => ({
+      id: item.id,
+      name: item.name,
+      account: item.account,
+      pinned: Boolean(item.pinned),
+      muted: Boolean(item.muted),
+    }))
 
     const nextUnread: Record<number, number> = {}
     const nextLast: Record<number, ChatMessage | null> = {}
     for (const item of list) {
       nextUnread[item.id] = item.unread
-      nextLast[item.id] = item.lastMessage
-        ? toChatMessage(item.lastMessage, item.account)
-        : null
+      nextLast[item.id] = item.lastMessage ? toChatMessage(item.lastMessage, item.account) : null
     }
     unreadMap.value = nextUnread
     lastMessages.value = nextLast
@@ -87,21 +111,30 @@ export const useChatStore = defineStore('chat', () => {
     loaded = false
   }
 
-  // 拉取好友列表与未读概况
-  const load = async (force = false) => {
+  // 拉取好友列表与未读概况：并发调用共享同一份加载 Promise，
+  // 避免调用方 await 到一个仍在飞行中的请求后拿不到数据
+  let loadPromise: Promise<void> | null = null
+  const load = (force = false): Promise<void> => {
     if (!user.isLoggedIn) {
       reset()
-      return
+      return Promise.resolve()
     }
-    if (loading.value || (loaded && !force)) return
+    if (loadPromise && !force) return loadPromise
+    if (loaded && !force) return Promise.resolve()
     loading.value = true
-    try {
-      const { friends: list } = await fetchChatOverview()
-      applyOverview(list)
-      loaded = true
-    } finally {
-      loading.value = false
-    }
+    let request: Promise<void> | null = null
+    request = (async () => {
+      try {
+        const { friends: list } = await fetchChatOverview()
+        applyOverview(list)
+        loaded = true
+      } finally {
+        loading.value = false
+        if (loadPromise === request) loadPromise = null
+      }
+    })()
+    loadPromise = request
+    return request
   }
 
   // 拉取某个会话的消息并标记已读
@@ -163,13 +196,24 @@ export const useChatStore = defineStore('chat', () => {
 
   const unreadByFriend = (friendId: number) => unreadMap.value[friendId] ?? 0
 
-  // 未读总数：显示在导航的聊天室角标上
-  const unreadCount = computed(() =>
-    Object.values(unreadMap.value).reduce((sum, count) => sum + count, 0),
-  )
+  // 未读总数：显示在导航的聊天室角标上；免打扰会话不计入
+  const unreadCount = computed(() => {
+    const muted = new Set(friends.value.filter((friend) => friend.muted).map((friend) => friend.id))
+    return Object.entries(unreadMap.value).reduce((sum, [id, count]) => {
+      return muted.has(Number(id)) ? sum : sum + count
+    }, 0)
+  })
 
   // 某个好友的最后一条消息：会话列表预览用
   const lastMessage = (friendId: number) => lastMessages.value[friendId] ?? null
+
+  // 会话列表被 @ 提示：最后一条未读消息提及我
+  const lastMessageMentionsMe = (friendId: number) => {
+    const message = lastMessages.value[friendId]
+    if (!message || message.revoked) return false
+    const myId = user.serverUser?.id
+    return myId !== undefined && (message.mentions ?? []).includes(myId)
+  }
 
   // 打开会话后把该好友的消息标记为已读
   const markRead = async (friendId: number) => {
@@ -187,6 +231,8 @@ export const useChatStore = defineStore('chat', () => {
   // 切换聊天对象：未加载过则先拉取消息
   const selectFriend = async (id: number) => {
     activeFriendId.value = id
+    // 切走后不再显示上一个会话的输入状态
+    typingPeerId.value = null
     if (!messages.value[id]) {
       await loadMessages(id).catch(() => undefined)
     } else {
@@ -194,20 +240,126 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  // 发送消息：成功后追加到当前会话
-  const sendMessage = async (content: string) => {
+  // 发送消息：支持文本、图片、贴纸与引用，成功后追加到当前会话
+  const sendMessage = async (payload: SendMessagePayload | string) => {
     const friend = activeFriend.value
     if (!friend) return
-    const text = content.trim()
-    if (!text) return
+    const input: SendMessagePayload = typeof payload === 'string' ? { content: payload } : payload
 
-    const { message } = await sendChatMessage(friend.id, text)
+    const hasContent = Boolean((input.content ?? '').trim())
+    if (!input.image && !input.sticker && !hasContent) return
+
+    const { message } = await sendChatMessage(friend.id, input)
     const created = toChatMessage(message, friend.account)
     messages.value = {
       ...messages.value,
       [friend.id]: [...(messages.value[friend.id] ?? []), created],
     }
     lastMessages.value = { ...lastMessages.value, [friend.id]: created }
+  }
+
+  // 撤回消息：服务端校验本人与时限，成功后本地立即标记
+  const revokeMessage = async (messageId: number) => {
+    await revokeMessageApi(messageId)
+    applyRevoked(messageId)
+  }
+
+  // 本地标记撤回：清空内容、图片与回应
+  const applyRevoked = (messageId: number) => {
+    for (const [friendId, list] of Object.entries(messages.value)) {
+      if (!list.some((item) => item.id === messageId)) continue
+      messages.value = {
+        ...messages.value,
+        [Number(friendId)]: list.map((item) =>
+          item.id === messageId
+            ? { ...item, revoked: true, content: '', imageUrl: null, reactions: [] }
+            : item,
+        ),
+      }
+      break
+    }
+    for (const [friendId, message] of Object.entries(lastMessages.value)) {
+      if (message?.id !== messageId) continue
+      lastMessages.value = {
+        ...lastMessages.value,
+        [Number(friendId)]: { ...message, revoked: true, content: '', imageUrl: null },
+      }
+    }
+  }
+
+  // 对方已读：把我在该会话里已发出的消息标记为已读
+  const applyRead = (readerId: number, lastReadMessageId: number) => {
+    const list = messages.value[readerId]
+    if (!list) return
+    messages.value = {
+      ...messages.value,
+      [readerId]: list.map((item) =>
+        item.from === 'me' && item.id <= lastReadMessageId ? { ...item, read: true } : item,
+      ),
+    }
+  }
+
+  // 正在输入：前端节流，避免每个按键都发请求
+  const notifyTyping = () => {
+    const friendId = activeFriendId.value
+    if (!friendId || !user.isLoggedIn) return
+    const now = Date.now()
+    if (now - lastTypingSentAt < 1500) return
+    lastTypingSentAt = now
+    sendTyping(friendId).catch(() => undefined)
+  }
+
+  // 收到对方输入事件：3 秒后自动消失
+  const showTyping = (peerId: number) => {
+    typingPeerId.value = peerId
+    if (typingTimer) window.clearTimeout(typingTimer)
+    typingTimer = window.setTimeout(() => {
+      if (typingPeerId.value === peerId) typingPeerId.value = null
+    }, 3000)
+  }
+
+  // 拍一拍：气泡动效 + 震动，不落库
+  const triggerNudge = (fromId: number) => {
+    const key = Date.now()
+    nudge.value = { fromId, key }
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(60)
+    }
+    if (nudgeTimer) window.clearTimeout(nudgeTimer)
+    nudgeTimer = window.setTimeout(() => {
+      if (nudge.value?.key === key) nudge.value = null
+    }, 2500)
+  }
+
+  const sendNudge = async () => {
+    const friend = activeFriend.value
+    if (!friend) return
+    await nudgeFriend(friend.id)
+    triggerNudge(user.serverUser?.id ?? -1)
+  }
+
+  // 会话置顶 / 免打扰：服务端持久化本人设置
+  const togglePin = async (friendId: number) => {
+    const { pinned } = await toggleFriendPin(friendId)
+    friends.value = friends.value.map((friend) =>
+      friend.id === friendId ? { ...friend, pinned } : friend,
+    )
+  }
+
+  const toggleMute = async (friendId: number) => {
+    const { muted } = await toggleFriendMute(friendId)
+    friends.value = friends.value.map((friend) =>
+      friend.id === friendId ? { ...friend, muted } : friend,
+    )
+  }
+
+  // 会话内搜索：把服务端结果转成前端消息结构
+  const search = async (keyword: string): Promise<ChatMessage[]> => {
+    const friendId = activeFriendId.value
+    if (!friendId) return []
+    const friend = activeFriend.value
+    const { messages: list } = await searchMessagesApi(friendId, keyword)
+    return list.map((item) => toChatMessage(item, friend?.account))
   }
 
   // 消息回应：服务端返回最新汇总，就地更新对应消息
@@ -218,9 +370,7 @@ export const useChatStore = defineStore('chat', () => {
     const list = messages.value[friendId] ?? []
     messages.value = {
       ...messages.value,
-      [friendId]: list.map((item) =>
-        item.id === messageId ? { ...item, reactions } : item,
-      ),
+      [friendId]: list.map((item) => (item.id === messageId ? { ...item, reactions } : item)),
     }
   }
 
@@ -269,8 +419,35 @@ export const useChatStore = defineStore('chat', () => {
           message?: MessageDto
           messageId?: number
           reactions?: Record<string, ChatReactionDto[]>
+          readerId?: number
+          lastReadMessageId?: number
+          fromId?: number
         }
       | undefined
+
+    // 撤回：本地清空消息内容与图片
+    if (event.action === 'revoked' && data?.messageId) {
+      applyRevoked(data.messageId)
+      return
+    }
+
+    // 已读回执：对方读到了哪条消息
+    if (event.action === 'read' && data?.readerId && typeof data.lastReadMessageId === 'number') {
+      if (data.readerId !== myId) applyRead(data.readerId, data.lastReadMessageId)
+      return
+    }
+
+    // 正在输入：不落库，只更新瞬时状态
+    if (event.action === 'typing' && data?.fromId) {
+      if (data.fromId !== myId) showTyping(data.fromId)
+      return
+    }
+
+    // 拍一拍：气泡动效 + 震动
+    if (event.action === 'nudge' && data?.fromId) {
+      if (data.fromId !== myId) triggerNudge(data.fromId)
+      return
+    }
 
     // 新消息：追加到已加载的会话，并同步预览、未读与已读进度
     if (event.action === 'created' && data?.message) {
@@ -279,6 +456,9 @@ export const useChatStore = defineStore('chat', () => {
       const peerId = dto.senderId === myId ? dto.receiverId : dto.senderId
       const peer = friends.value.find((friend) => friend.id === peerId)
       const created = toChatMessage(dto, peer?.account)
+
+      // 收到对方消息后，输入状态立即消失
+      if (dto.senderId !== myId && typingPeerId.value === peerId) typingPeerId.value = null
 
       const list = messages.value[peerId]
       if (list && !list.some((item) => item.id === created.id)) {
@@ -331,8 +511,11 @@ export const useChatStore = defineStore('chat', () => {
     activeFriend,
     activeMessages,
     unreadCount,
+    typingPeerId,
+    nudge,
     isMine,
     lastMessage,
+    lastMessageMentionsMe,
     unreadByFriend,
     markRead,
     selectFriend,
@@ -341,6 +524,12 @@ export const useChatStore = defineStore('chat', () => {
     refresh,
     load,
     sendMessage,
+    revokeMessage,
+    notifyTyping,
+    sendNudge,
+    togglePin,
+    toggleMute,
+    search,
     toggleReaction,
   }
 })

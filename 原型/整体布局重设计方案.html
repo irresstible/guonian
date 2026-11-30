@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一起过新年 · 整体布局重设计方案</title>
+<style>
+:root{
+  --zwork-preview-accent:#b04435;
+  --zwork-preview-mode:light;
+  --zwork-preview-font-family:"PingFang SC","HarmonyOS Sans SC","Source Han Sans SC","Noto Sans SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --zwork-preview-type-scale:1;
+  --zwork-preview-density:normal;
+  --zwork-preview-motion:normal;
+  --bg:#f6f5f2;
+  --surface:#ffffff;
+  --fg:#211f1c;
+  --muted:#6e6862;
+  --border:#e5e1db;
+  --accent:#b04435;
+  --accent-strong:#8f3327;
+  --accent-soft:#f7ebe8;
+  --ink-dark:#2f2b28;
+  --radius-sm:8px;
+  --radius-md:12px;
+  --radius-lg:16px;
+  --shadow-float:0 16px 40px -20px rgba(28,25,20,.25);
+  --font-body:"PingFang SC","HarmonyOS Sans SC","Source Han Sans SC","Noto Sans SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --font-display:"Source Han Serif SC","Noto Serif SC","Songti SC",SimSun,serif;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1060px;margin:0 auto;padding:0 22px}
+a{color:var(--fg);text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px}
+a:hover{text-decoration-color:var(--muted)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.masthead{padding:72px 0 8px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.08em;color:var(--accent-strong)}
+.eyebrow::before{content:"";width:22px;height:1.5px;background:var(--accent-strong)}
+h1{font-family:var(--font-display);font-size:clamp(32px,5vw,46px);line-height:1.15;letter-spacing:-.02em;font-weight:600;margin:14px 0 10px}
+h2{font-size:24px;line-height:1.3;letter-spacing:-.01em;font-weight:600;margin:8px 0 6px;text-wrap:balance}
+h3{font-size:17px;font-weight:600;margin:22px 0 8px}
+p{margin:8px 0}
+.lead{color:var(--muted);max-width:65ch}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:3px 12px;font-size:12px;letter-spacing:.02em;color:var(--muted)}
+.toc{display:flex;flex-wrap:wrap;gap:6px 18px;margin:26px 0 8px;padding:14px 18px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);font-size:13px}
+.toc a{text-decoration:none;color:var(--muted);padding:3px 2px}
+.toc a:hover{color:var(--fg)}
+.toc b{font-weight:600;color:var(--fg);margin-right:4px}
+section{margin-top:64px}
+.sec-eyebrow{font-size:12px;font-weight:600;letter-spacing:.08em;color:var(--accent-strong);margin-bottom:4px}
+.sec-lead{color:var(--muted);max-width:65ch}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:18px 20px;min-width:0}
+.card h3{margin-top:0}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;background:var(--ink-dark);color:#f5f4f2;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;flex:none}
+.note{display:flex;gap:10px;border:1px solid var(--border);background:var(--surface);border-radius:var(--radius-md);padding:13px 16px;font-size:14px;color:var(--muted)}
+.note .ic{margin-top:3px}
+/* wireframe primitives */
+.wire{border:1px solid var(--border);border-radius:var(--radius-md);background:#fbfaf8;padding:12px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.grid2x2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:14px}
+.wire .cap{font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--muted);margin:0 0 2px}
+.blk{border:1px solid var(--border);border-radius:6px;background:var(--surface);padding:6px 10px;font-size:12px;letter-spacing:.02em;color:var(--muted);display:flex;align-items:center;gap:8px;min-height:30px;min-width:0}
+.blk.ghost{background:transparent;border-style:dashed}
+.blk.dark{background:var(--ink-dark);border-color:var(--ink-dark);color:#f5f4f2}
+.blk.acc{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-strong);font-weight:600}
+.blk.center{justify-content:center}
+.row{display:flex;gap:6px;min-width:0;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}
+.grow{flex:1;min-width:0}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.side{display:flex;gap:16px;align-items:stretch}
+.side .wire{flex:1}
+.dock{align-self:stretch;display:flex;flex-direction:column;gap:4px;width:44px;flex:none}
+.dock .blk{min-height:34px;justify-content:center;padding:4px}
+.tbl{overflow-x:auto;margin:14px 0}
+table{width:100%;border-collapse:collapse;font-size:13px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md)}
+th,td{padding:9px 12px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;min-width:0}
+tr:last-child td{border-bottom:0}
+th{font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--muted);background:#fbfaf8}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;background:#efece7;border-radius:4px;padding:1px 6px;overflow-wrap:break-word}
+ul,ol{margin:8px 0;padding-left:1.4em}
+li{margin:4px 0}
+.sw{display:flex;gap:10px;align-items:center}
+.sw i{width:34px;height:34px;border-radius:8px;border:1px solid rgba(0,0,0,.08);display:block;flex:none}
+.sw small{display:block;font-size:12px;color:var(--muted);letter-spacing:.02em}
+.sw b{font-size:12.5px;font-weight:600}
+.pal{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+/* specimens */
+.btn{display:inline-flex;align-items:center;gap:7px;border-radius:var(--radius-sm);padding:0 16px;height:36px;font-size:13.5px;font-weight:600;letter-spacing:.02em;border:1px solid transparent;cursor:default}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.primary:hover{background:var(--accent-strong)}
+.btn.secondary{background:var(--surface);border-color:var(--border);color:var(--fg)}
+.btn.ghost{background:transparent;color:var(--fg)}
+.btn.sm{height:30px;padding:0 12px;font-size:12.5px}
+.btn.lg{height:44px;padding:0 20px}
+.bubble-peer{align-self:flex-start;background:var(--surface);border:1px solid var(--border);border-radius:14px 14px 14px 4px;padding:8px 12px;font-size:13.5px;max-width:75%}
+.bubble-mine{align-self:flex-end;background:var(--ink-dark);color:#f5f4f2;border-radius:14px 14px 4px 14px;padding:8px 12px;font-size:13.5px;max-width:75%}
+.chatdemo{display:flex;flex-direction:column;gap:8px}
+.type-row{display:flex;align-items:baseline;gap:14px;border-bottom:1px dashed var(--border);padding:10px 0}
+.type-row small{width:170px;flex:none;color:var(--muted);font-size:12px;letter-spacing:.02em}
+footer{margin:72px 0 40px;padding-top:18px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;color:var(--muted);font-size:12px;letter-spacing:.02em}
+@media (max-width:760px){
+  .cmp,.side{grid-template-columns:1fr;flex-direction:column}
+  .wire .row{flex-wrap:wrap!important}
+  .masthead{padding-top:48px}
+  section{margin-top:48px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="eyebrow">一起过新年 NEWYEARS · 设计提案</span>
+  <h1>整体布局重设计方案</h1>
+  <p class="lead">把「节日海报」拆回「产品」：导航归位、双壳分层、视觉去节日化。业务功能、路由与数据层全部保持不动，只重排前端布局与视觉系统。</p>
+  <div class="meta">
+    <span class="chip">版本 v1</span>
+    <span class="chip">2026-11-30</span>
+    <span class="chip">范围：前端布局与视觉（src/）</span>
+    <span class="chip">状态：待评审 · 未实施</span>
+  </div>
+  <nav class="toc" aria-label="目录">
+    <a href="#s0"><b>00</b>结论摘要</a>
+    <a href="#s1"><b>01</b>现状诊断</a>
+    <a href="#s2"><b>02</b>定位与边界</a>
+    <a href="#s3"><b>03</b>导航与外壳</a>
+    <a href="#s4"><b>04</b>视觉令牌</a>
+    <a href="#s5"><b>05</b>分页面布局</a>
+    <a href="#s6"><b>06</b>组件规范</a>
+    <a href="#s7"><b>07</b>响应式与可达性</a>
+    <a href="#s8"><b>08</b>实施路线图</a>
+    <a href="#s9"><b>09</b>待决问题</a>
+  </nav>
+</header>
+
+<!-- ======== 00 结论摘要 ======== -->
+<section id="s0" data-od-id="summary">
+  <div class="sec-eyebrow">00 / SUMMARY</div>
+  <h2>结论摘要</h2>
+  <p class="sec-lead">五个关键决策，其余全部是它们的推论。评审时只需要先对这五条表态。</p>
+
+  <div class="grid2" style="margin-top:18px">
+    <div class="card">
+      <h3><span class="num">1</span>&nbsp; 导航归位</h3>
+      <p>页面导航从右侧悬浮 Dock 移回 <b>桌面顶栏 + 移动底部 TabBar</b>。SideDock 整体移除。五个目的地不再藏在悬浮球里，未读徽标只保留一处。</p>
+    </div>
+    <div class="card">
+      <h3><span class="num">2</span>&nbsp; 双壳分层</h3>
+      <p>聊天室改用<b>应用壳</b>：占满视口高度、无页脚、内部滚动；其余页面用<b>内容壳</b>：顶栏 + 内容 + 瘦身页脚。两种形态不再挤同一个壳。</p>
+    </div>
+    <div class="card">
+      <h3><span class="num">3</span>&nbsp; 视觉去节日化</h3>
+      <p>中国红 + 暖金的双色节日铺陈，收敛为<b>瓷灰中性底座 + 单一朱色强调</b>（每屏至多 2 处）。节日氛围降级为二期可插拔的「新年皮肤」，不再是底座。</p>
+    </div>
+    <div class="card">
+      <h3><span class="num">4</span>&nbsp; 聊天全屏化</h3>
+      <p>聊天面板从 <code>h-[38rem]</code> 定高改为占满视口的 <code>100dvh</code> 应用布局：会话栏 + 消息区 +（宽屏）资料栏。移动端保持「列表 ↔ 会话」两态切换，逻辑不变。</p>
+    </div>
+    <div class="card">
+      <h3><span class="num">5</span>&nbsp; 组件规范化</h3>
+      <p>聊天里的 emoji 图标全部换成统一线性 SVG；按钮去红金渐变改纯色；卡片统一「面 + 1px 边框」的层次，圆角、阴影各收敛为固定档位。</p>
+    </div>
+    <div class="card" style="background:#fbfaf8">
+      <h3>改动范围与风险</h3>
+      <p>只动 <code>src/</code> 前端：约 7 个文件重写、3 个视图模板区改造、新增 TabBar 与图标组件。<b>路由表、Pinia store、api/、server/ 一律不动。</b></p>
+      <p>风险最高项是聊天室全屏化（涉及 <code>min-h-0</code> 与移动端两态切换），安排在独立阶段，其余页面可并行。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ======== 01 现状诊断 ======== -->
+<section id="s1" data-od-id="diagnosis">
+  <div class="sec-eyebrow">01 / DIAGNOSIS</div>
+  <h2>现状诊断</h2>
+  <p class="sec-lead">现有外壳是「顶栏（仅 logo 与账号）＋ PageShell 标题区 ＋ 页面内容 ＋ 页脚 ＋ 右侧悬浮 Dock」的五层叠加。所有页面共用这套壳，聊天室也不例外。</p>
+
+  <div class="cmp" style="margin-top:18px">
+    <div class="wire">
+      <p class="cap">现状 · 桌面端外壳（≥1280px）</p>
+      <div class="blk">顶栏 64px：logo ＋ 账号区（无页面导航）</div>
+      <div class="row">
+        <div class="col grow">
+          <div class="blk ghost">PageShell 标题三件套（标题＋渐变短线＋副标题）</div>
+          <div class="blk grow" style="min-height:120px">页面内容</div>
+          <div class="blk">页脚：品牌简介 ＋ 联系邮箱 ＋ 版权</div>
+        </div>
+        <div class="dock">
+          <div class="blk acc">Dock</div>
+          <div class="blk">祝福墙</div>
+          <div class="blk">相册</div>
+          <div class="blk">聊天＋未读</div>
+          <div class="blk">用户中心</div>
+          <div class="blk">回顶部</div>
+        </div>
+      </div>
+    </div>
+    <div class="wire">
+      <p class="cap">现状 · 移动端（&lt;1280px）</p>
+      <div class="blk">顶栏：logo ＋ 账号区</div>
+      <div class="blk ghost">PageShell 标题三件套</div>
+      <div class="blk grow" style="min-height:140px">页面内容（单列堆叠）</div>
+      <div class="blk">页脚</div>
+      <div class="row"><span class="grow"></span><div class="blk acc" style="min-height:44px">右下角悬浮球 FAB → 展开菜单</div></div>
+    </div>
+  </div>
+
+  <p class="sec-lead" style="margin-top:22px">六个具体问题，按严重程度排序，均附代码证据：</p>
+  <div class="grid2">
+    <div class="card">
+      <h3>① 导航分裂，首页无入口</h3>
+      <p>顶栏只有 logo 和账号（<code>HeaderView.vue</code>）；四个目的地全在右侧 Dock（<code>SideDock.vue</code>），且<b>四项里没有「首页」</b>——回首页只能点 logo。1280px 以下 Dock 收进右下角悬浮球，所有导航都多一次点击。</p>
+    </div>
+    <div class="card">
+      <h3>② 应用页被内容壳包住</h3>
+      <p>聊天室是应用型界面，却被套进可滚动的 PageShell：<code>ChatView.vue</code> 面板定高 <code>38rem</code>、上限 <code>calc(100dvh-11rem)</code>，标题区、页脚、Dock、顶栏分走了约 11rem 视口，聊天视口被压小，移动端要先滚过标题区。</p>
+    </div>
+    <div class="card">
+      <h3>③ 标题三件套模板化</h3>
+      <p><code>PageShell.vue</code> 给每页同一套「标题＋红金渐变短线＋副标题」，五个页面同构；装饰短线不携带信息，标题区占掉首屏约 200px。</p>
+    </div>
+    <div class="card">
+      <h3>④ 节日皮肤全站铺满</h3>
+      <p><code>style.css</code> 全局给主按钮打红金渐变补丁，聊天面板有顶缘饰带与两块 blur 光斑，头像统一渐变底。红金双色 Everywhere：疲劳、维护成本高（禁用/hover 各一套补丁），且红绿弱视用户不友好。</p>
+    </div>
+    <div class="card">
+      <h3>⑤ emoji 当 UI 图标</h3>
+      <p>聊天室里搜索、拍一拍、更多、发图、贴纸、快捷短语用 emoji，会话列表用 📌🔔 标置顶免打扰，空状态用 🏮🧧——跨平台渲染不一致、无法继承文字颜色、与 element-plus 图标体系混用，读屏体验差。</p>
+    </div>
+    <div class="card">
+      <h3>⑥ 层次噪声</h3>
+      <p><code>rounded-2xl / 3xl / [28px]</code> 混用；卡片普遍 <code>ring + shadow + 渐变</code> 三层叠加，用户中心是卡片套卡片。视觉层级靠装饰堆出来，而不是留白与字重。</p>
+    </div>
+  </div>
+
+  <div class="note" style="margin-top:14px">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5"/><path d="M12 15.8v.2"/></svg>
+    <span>附带可达性短板：毛玻璃顶栏（<code>bg-white/65</code>）下的文字对比度随内容漂移；gold-100 底 gold-700 字的 chip 对比不足；部分图标按钮小于 24px 触控下限。这些在新令牌里一并解决。</span>
+  </div>
+</section>
+
+<!-- ======== 02 定位与边界 ======== -->
+<section id="s2" data-od-id="positioning">
+  <div class="sec-eyebrow">02 / POSITIONING</div>
+  <h2>定位与边界</h2>
+  <p class="sec-lead">这次重设计要回答的第一件事是边界：什么不能动，什么可以动，以及最核心的弱点是什么。</p>
+
+  <div class="grid3" style="margin-top:18px">
+    <div class="card">
+      <h3>保留</h3>
+      <ul>
+        <li>产品身份：品牌名、logo、四个业务模块与信息架构</li>
+        <li>全部业务功能：聊天十项互动、祝福弹幕与回复、相册灯箱、认证流程</li>
+        <li>技术栈与路由表：Vue3 + Element Plus + Tailwind 4，九条路由不变</li>
+        <li>数据层：stores / api / server 完全不动</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>开放改动</h3>
+      <ul>
+        <li>导航模型与页面外壳</li>
+        <li>视觉令牌：色、字、圆角、间距、阴影</li>
+        <li>各页面的布局结构（不改功能与流程）</li>
+        <li>组件样式与图标体系</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>核心弱点</h3>
+      <p>全站套着同一层节日海报皮肤，导航被塞进悬浮 Dock——它看起来是一张海报，而不是一个常年可用的产品。判据：首访者找不到页面入口（见诊断①），任意页面都顶着同一套红金装饰（见诊断③④）。</p>
+    </div>
+  </div>
+
+  <h3>方向：暖瓷 · Warm Porcelain</h3>
+  <p class="sec-lead">瓷灰中性底座承担 70–90% 的像素；朱色作为唯一强调色，只出现在关键动作与状态上；排版与留白负责层级，装饰退场。用户明确表示不必贴合过年，因此本方案按常年可用的视觉体系设计；节日氛围保留为二期「皮肤」能力。</p>
+
+  <div class="grid2x2" style="margin-top:10px">
+    <div class="card"><b>原则一 · 导航先于装饰。</b><p>任何一屏，用户先能看见「我在哪、能去哪」，再谈氛围。</p></div>
+    <div class="card"><b>原则二 · 一屏最多两处强调色。</b><p>典型配对：一个主 CTA ＋ 一处状态徽标。渐变、光斑、饰带一律退场。</p></div>
+    <div class="card"><b>原则三 · 结构靠留白与字重。</b><p>标题三件套换成语义排版：分组靠间距与字重，不靠短线和色块。</p></div>
+    <div class="card"><b>原则四 · 节日是皮肤不是底座。</b><p>底座保持中性；未来节日主题以令牌覆盖的方式叠加在 /home /wish /album，聊天室永不换肤。</p></div>
+  </div>
+</section>
+
+<!-- ======== 03 导航与外壳 ======== -->
+<section id="s3" data-od-id="shell">
+  <div class="sec-eyebrow">03 / NAVIGATION & SHELL</div>
+  <h2>导航与外壳：一套双壳模型</h2>
+  <p class="sec-lead">页面分两类形态，各自配壳。这是本方案最重要的结构改动。</p>
+
+  <div class="cmp" style="margin-top:18px">
+    <div class="wire">
+      <p class="cap">内容壳 · 首页 / 祝福墙 / 相册 / 用户中心 / 404</p>
+      <div class="blk">顶栏 56px：logo ＋ 主导航（首页 · 祝福墙 · 相册 · 聊天ⁿ） ＋ 头像菜单</div>
+      <div class="blk ghost center">页面标题区（工具行式，无装饰线）</div>
+      <div class="blk grow" style="min-height:110px">页面内容</div>
+      <div class="blk center">页脚：一行式品牌 ＋ 邮箱 ＋ 版权</div>
+    </div>
+    <div class="wire">
+      <p class="cap">应用壳 · 聊天室（100dvh，无页脚无 Dock）</p>
+      <div class="blk">顶栏 56px（同上，聊天项高亮）</div>
+      <div class="row grow" style="flex-wrap:nowrap">
+        <div class="col" style="flex:0 0 32%">
+          <div class="blk">会话栏：搜索 ＋ 好友申请 ＋ 会话列表</div>
+          <div class="blk grow" style="min-height:90px">列表内部滚动</div>
+        </div>
+        <div class="col grow">
+          <div class="blk">会话头部 56px：对方 ＋ 操作</div>
+          <div class="blk grow" style="min-height:90px">消息区（内部滚动）</div>
+          <div class="blk">输入区（自适应高度）</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h3>桌面顶栏（≥768px）</h3>
+  <div class="wire">
+    <div class="row" style="flex-wrap:nowrap">
+      <div class="blk" style="flex:0 0 auto">logo · 一起过新年</div>
+      <div class="blk ghost" style="flex:0 0 auto">首页</div>
+      <div class="blk ghost" style="flex:0 0 auto">祝福墙</div>
+      <div class="blk ghost" style="flex:0 0 auto">相册</div>
+      <div class="blk acc" style="flex:0 0 auto">聊天 ·3</div>
+      <span class="grow"></span>
+      <div class="blk" style="flex:0 0 auto">头像 ▾（用户中心 / 退出登录）</div>
+    </div>
+  </div>
+  <ul>
+    <li>当前项：文字加重 ＋ 2px 下划线（中性色，不发光）；聊天项带未读徽标（<code>chat store</code> 的 <code>unreadCount</code>，逻辑不变）。</li>
+    <li>未登录：右侧为「登录」「注册」文字链，样式不变。</li>
+    <li>顶栏不再随滚动变色（去掉 <code>bg-white/65</code> 毛玻璃态），固定为 surface ＋ 1px 底边线，对比度稳定。</li>
+  </ul>
+
+  <h3>移动端（&lt;768px）：底部 TabBar</h3>
+  <div class="cmp">
+    <div class="wire">
+      <p class="cap">移动端整体结构</p>
+      <div class="blk">顶栏：logo ＋ 头像</div>
+      <div class="blk grow" style="min-height:100px">页面内容</div>
+      <div class="blk">页脚（仅内容壳）</div>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="blk acc center grow">首页</div>
+        <div class="blk center grow">祝福墙</div>
+        <div class="blk center grow">相册</div>
+        <div class="blk center grow">聊天·3</div>
+        <div class="blk center grow">我的</div>
+      </div>
+    </div>
+    <div>
+      <ul>
+        <li>五个目的地一字排开，拇指可达，替代悬浮球与展开菜单；毛玻璃底 + <code>safe-area-inset-bottom</code>。</li>
+        <li>「我的」对应用户中心；未登录时对应登录页。</li>
+        <li>返回顶部：内容页滚动超过一屏后右下角出现小按钮（仅内容壳）。</li>
+        <li>SideDock 与移动端 FAB 菜单整体删除；Dock 上的未读角标逻辑迁到 TabBar 聊天项。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>页脚</h3>
+  <p class="sec-lead">从三块（品牌简介 / 联系我们 / 版权行）瘦身为单行：品牌名 · 反馈邮箱 · 版权。聊天室与认证页不渲染页脚。</p>
+</section>
+
+<!-- ======== 04 视觉令牌 ======== -->
+<section id="s4" data-od-id="tokens">
+  <div class="sec-eyebrow">04 / TOKENS</div>
+  <h2>视觉令牌：从红金节日到瓷灰中性</h2>
+  <p class="sec-lead">四层色板一次定齐：中性层承担绝大部分像素，单一朱色强调，语义色独立，效果层几乎清零。所有令牌以用途命名，未来换肤与暗色模式都靠同一套变量插槽。</p>
+
+  <h3>色板</h3>
+  <div class="pal">
+    <div class="card sw"><i style="background:#f6f5f2"></i><span><b>bg · 瓷灰底</b><small>#f6f5f2 · 页面背景（替换米白 canvas）</small></span></div>
+    <div class="card sw"><i style="background:#ffffff"></i><span><b>surface · 面</b><small>#ffffff · 卡片、顶栏、气泡、输入框</small></span></div>
+    <div class="card sw"><i style="background:#211f1c"></i><span><b>fg · 正文</b><small>#211f1c · 标题与正文（对 bg ≥ 12:1）</small></span></div>
+    <div class="card sw"><i style="background:#6e6862"></i><span><b>muted · 次要文字</b><small>#6e6862 · 说明、占位（对 bg ≥ 4.5:1）</small></span></div>
+    <div class="card sw"><i style="background:#e5e1db"></i><span><b>border · 边线</b><small>#e5e1db · 1px 结构线（替换 line）</small></span></div>
+    <div class="card sw"><i style="background:#b04435"></i><span><b>accent · 朱（填充）</b><small>#b04435 · 主 CTA、选中态，白字 ≥ 4.5:1</small></span></div>
+    <div class="card sw"><i style="background:#8f3327"></i><span><b>accent-strong · 朱（文字）</b><small>#8f3327 · 强调文字与链态 hover（对 bg ≈ 7:1）</small></span></div>
+    <div class="card sw"><i style="background:#f7ebe8"></i><span><b>accent-soft · 朱（淡底）</b><small>#f7ebe8 · 选中底、徽标底、极小面积</small></span></div>
+    <div class="card sw"><i style="background:#17a34a"></i><span><b>success / warn / danger</b><small>语义色独立定义；danger 不复用 accent</small></span></div>
+    <div class="card sw"><i style="background:#2f2b28"></i><span><b>ink-dark · 深墨</b><small>#2f2b28 · 自己的聊天气泡、深色块</small></span></div>
+  </div>
+
+  <div class="note" style="margin-top:14px">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 15V9h6"/></svg>
+    <span>与现有代码的映射：Tailwind 4 的 <code>@theme</code> 里 <code>--color-canvas / line / ink-*</code> 保留名字换色值；新增 <code>--color-accent(-strong/-soft)</code> 替代 brand/gold 双色系；<code>--el-color-primary</code> 指向 accent。暖金整组删除，金色仅在未来「新年皮肤」里回归。</span>
+  </div>
+
+  <h3>字阶（1.25 倍率，七档封顶）</h3>
+  <div class="card">
+    <div class="type-row"><small>Display 32 / 1.2 · -0.02em</small><span style="font-size:32px;font-weight:600;letter-spacing:-.02em;font-family:var(--font-display)">写下祝福，把温暖留在这里</span></div>
+    <div class="type-row"><small>H2 24 / 1.3 · -0.01em</small><span style="font-size:24px;font-weight:600;letter-spacing:-.01em">祝福墙 · 页面标题</span></div>
+    <div class="type-row"><small>H3 17 / 1.4</small><span style="font-size:17px;font-weight:600">卡片标题 · 会话对方昵称</span></div>
+    <div class="type-row"><small>Body 15 / 1.6</small><span style="font-size:15px">正文与消息气泡，行长控制在 65ch 内</span></div>
+    <div class="type-row"><small>Small 13 / 1.5 · +0.01em</small><span style="font-size:13px">辅助说明 · 消息时间戳</span></div>
+    <div class="type-row"><small>Caption 12 · +0.02em</small><span style="font-size:12px">角标 · 分组标签（全大写时 +0.06em）</span></div>
+  </div>
+  <ul>
+    <li>倒计时、计数、徽标数字一律 <code>tabular-nums</code>。</li>
+    <li>字重只用三档：400 正文 / 550 界面文字 / 600 标题按钮，删掉 700 及以上的「加粗强调」。</li>
+    <li>字体栈不变（系统 CJK 栈）；<code>font-display</code> 仅用于品牌标题，正文不用。</li>
+  </ul>
+
+  <h3>形状、间距与阴影</h3>
+  <div class="grid3">
+    <div class="card"><b>圆角四档</b><p><code>8</code> 输入框/按钮/小组件 · <code>12</code> 卡片 · <code>16</code> 大面板与气泡 · <code>full</code> 胶囊与头像。删除 <code>[28px]</code> 等任意值；气泡朝发送者一侧收 4px。</p></div>
+    <div class="card"><b>间距 4pt 网格</b><p>组件内 8/12/16；区块间 24/32/48。页面版心维持 <code>max-w-6xl</code>，移动端边距 16px。</p></div>
+    <div class="card"><b>阴影两级</b><p>resting（几乎不可见的 1px 级）与 float（悬浮层：下拉、弹窗、灯箱）。卡片一律「面＋1px 边框」，不再叠阴影。</p></div>
+  </div>
+
+  <h3>退场清单</h3>
+  <ul>
+    <li>红金渐变主按钮及其三套状态补丁 → 纯色 accent，hover 加深一档</li>
+    <li>渐变头像底、聊天顶缘饰带、两块 blur 光斑、米黄墙纸花纹</li>
+    <li>PageShell 标题下的装饰渐变短线</li>
+    <li><code>ring</code> ＋ <code>shadow</code> 双层叠加的卡片样式</li>
+  </ul>
+</section>
+
+<!-- ======== 05 分页面布局 ======== -->
+<section id="s5" data-od-id="pages">
+  <div class="sec-eyebrow">05 / PAGE LAYOUTS</div>
+  <h2>分页面布局方案</h2>
+  <p class="sec-lead">六个页面逐一给出新结构线框与改动要点。功能与交互逻辑不变，只重排结构。</p>
+
+  <h3>首页：从海报页到编辑式动态流</h3>
+  <div class="side">
+    <div class="wire">
+      <p class="cap">桌面</p>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="col grow">
+          <div class="blk ghost">品牌眉题</div>
+          <div class="blk">主标题 ＋ 副文</div>
+          <div class="row"><div class="blk acc">写下祝福</div><div class="blk">看看相册</div></div>
+        </div>
+        <div class="col" style="flex:0 0 38%">
+          <div class="blk grow" style="min-height:90px">圆角图卡（无遮罩）</div>
+        </div>
+      </div>
+      <div class="blk">倒计时条：四个数字横排 · tabular-nums</div>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="blk center grow">祝福 N</div><div class="blk center grow">照片 N</div><div class="blk center grow">好友 N</div>
+      </div>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="col" style="flex:2">
+          <div class="blk">最新祝福（2/3 宽 · 列表）</div>
+          <div class="blk grow" style="min-height:60px">祝福卡 ×3</div>
+        </div>
+        <div class="col" style="flex:1">
+          <div class="blk">年味图集（1/3 宽）</div>
+          <div class="blk grow" style="min-height:60px">照片竖排 ×4</div>
+        </div>
+      </div>
+    </div>
+    <div class="wire">
+      <p class="cap">移动</p>
+      <div class="blk">品牌区 ＋ 主标题 ＋ 副文</div>
+      <div class="row"><div class="blk acc">写下祝福</div><div class="blk">看看相册</div></div>
+      <div class="blk">倒计时条（可横滑）</div>
+      <div class="blk">统计行（三项）</div>
+      <div class="blk grow" style="min-height:70px">最新祝福 · 单列 ×3</div>
+      <div class="blk grow" style="min-height:70px">年味图集 · 双列 ×4</div>
+    </div>
+  </div>
+  <ul>
+    <li>Hero 从「全幅大图＋黑遮罩＋底部文案」改为左文右图：文字是主角，图是配角；高度从 480px 级压到 320px 级。</li>
+    <li>倒计时降噪：数字用 tabular-nums，去光斑与背景图压顶，独立成条。</li>
+    <li>三块统计卡并入 hero 下的一行统计条（分隔线隔开），省一屏高度。</li>
+    <li>「最新祝福」与「年味图集」合成双栏动态区；空态保留现有引导卡逻辑。</li>
+  </ul>
+
+  <h3>祝福墙：工具行＋吸顶发布器＋瀑布流</h3>
+  <div class="side">
+    <div class="wire">
+      <p class="cap">桌面</p>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="blk grow">标题 ＋ 已有 N 条</div>
+        <div class="blk ghost">全部/我的 · 最新/最热</div>
+        <div class="blk" style="flex:0 0 24%">搜索框</div>
+      </div>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="blk" style="flex:0 0 auto">头像</div>
+        <div class="blk grow">发布器（单行 → 聚焦展开）</div>
+        <div class="blk acc">发布</div>
+      </div>
+      <div class="blk ghost center">弹幕条：默认收起，可开关（详见 09）</div>
+      <div class="row">
+        <div class="blk grow">瀑布流卡片</div><div class="blk grow">瀑布流卡片</div><div class="blk grow">瀑布流卡片</div>
+      </div>
+      <div class="blk center">分页</div>
+    </div>
+    <div class="wire">
+      <p class="cap">移动</p>
+      <div class="blk">标题 ＋ 计数</div>
+      <div class="blk">筛选 tabs（横滑）</div>
+      <div class="blk">发布器</div>
+      <div class="blk grow" style="min-height:90px">瀑布流 · 1 列</div>
+      <div class="blk center">分页</div>
+    </div>
+  </div>
+  <ul>
+    <li>标题三件套换成工具行：标题与计数居左，筛选、排序、搜索居右，一屏内容上移约 200px。</li>
+    <li>发布器改「微博式」：默认单行，聚焦后展开表情/@/动图工具行；匿名与 Ctrl+Enter 提示随展开出现。</li>
+    <li>弹幕保留（纯前端实现不动），但默认收起为开关，不再常驻飘屏。</li>
+    <li>卡片统一「面＋1px 边框」，删 ring 与阴影叠加；分享定位（?wish=id）与实时新祝福高亮逻辑不变。</li>
+  </ul>
+
+  <h3>聊天室：全屏应用壳</h3>
+  <div class="side">
+    <div class="wire">
+      <p class="cap">桌面（≥1024px）</p>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="col" style="flex:0 0 26%">
+          <div class="blk">搜索 ＋ 好友申请</div>
+          <div class="blk grow" style="min-height:130px">会话列表（置顶/免打扰/未读）</div>
+        </div>
+        <div class="col grow">
+          <div class="blk">对方昵称 ＋ 在线状态 ＋ 搜索/操作（SVG）</div>
+          <div class="blk grow dark" style="min-height:130px;background:#fbfaf8;color:var(--muted);border:1px solid var(--border)">消息区 · 日期胶囊 ＋ 气泡流</div>
+          <div class="row" style="flex-wrap:nowrap">
+            <div class="blk grow">输入框（自适应 1–4 行）</div>
+            <div class="blk">＋</div><div class="blk acc">发送</div>
+          </div>
+        </div>
+        <div class="col" style="flex:0 0 20%">
+          <div class="blk ghost">资料栏（≥1280px，可关）</div>
+          <div class="blk grow" style="min-height:130px">头像/签名/统计 · 替代弹窗资料卡</div>
+        </div>
+      </div>
+    </div>
+    <div class="wire">
+      <p class="cap">移动（&lt;768px，两态沿用 showChat 逻辑）</p>
+      <div class="blk">列表态：搜索 ＋ 申请 ＋ 会话列表（占满）</div>
+      <div class="blk">会话态：返回 ‹ ＋ 对方 ＋ 操作</div>
+      <div class="blk grow" style="min-height:110px">消息区</div>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="blk grow">输入框</div><div class="blk">＋</div><div class="blk acc">发送</div>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li>高度模型：外层 <code>h-[100dvh-56px]</code>（减顶栏），三栏各自 <code>min-h-0</code> 内部滚动，彻底替换 <code>h-[38rem] max-h-[calc(100dvh-11rem)]</code> 定高面板。</li>
+    <li>气泡重设计：对方 surface＋边框；自己深墨 <code>ink-dark</code> 白字，去红金渐变；已读回执用小字与色点，不再用渐变高亮。</li>
+    <li>引用块保留左线式，但左线用中性色；快捷操作条（回应/回复/撤回）改 hover 悬浮工具条，emoji 全部换 SVG。</li>
+    <li>输入区工具（表情/@/图片/贴纸/短语）收进一个「＋」面板，常驻只剩输入框与发送，减少误触。</li>
+    <li>好友资料从弹窗改为右侧栏（宽屏），移动端仍用弹窗；拍一拍气泡、回到最新按钮保留。</li>
+    <li>会话内搜索、好友申请、置顶/免打扰的功能与入口不变，图标统一。</li>
+  </ul>
+
+  <h3>相册：工具行＋纯网格</h3>
+  <div class="side">
+    <div class="wire">
+      <p class="cap">桌面</p>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="blk grow">新年相册 · 共 N 张</div>
+        <div class="blk acc">上传照片</div>
+      </div>
+      <div class="row">
+        <div class="blk grow" style="min-height:44px">图</div><div class="blk grow" style="min-height:44px">图</div><div class="blk grow" style="min-height:44px">图</div><div class="blk grow" style="min-height:44px">图</div>
+      </div>
+      <div class="row">
+        <div class="blk grow" style="min-height:44px">图</div><div class="blk grow" style="min-height:44px">图</div><div class="blk grow" style="min-height:44px">图</div><div class="blk grow" style="min-height:44px">图</div>
+      </div>
+      <div class="blk center">分页</div>
+    </div>
+    <div class="wire">
+      <p class="cap">移动</p>
+      <div class="blk">标题 ＋ 计数 ＋ 上传按钮</div>
+      <div class="row">
+        <div class="blk grow" style="min-height:50px">图</div><div class="blk grow" style="min-height:50px">图</div>
+      </div>
+      <div class="blk grow" style="min-height:50px">图</div>
+      <div class="blk center">分页</div>
+    </div>
+  </div>
+  <ul>
+    <li>上传入口从网格首格的虚线占位卡改为工具行主按钮；网格变成纯照片，每页 12 张不再靠「11＋占位」凑数（详见 09）。</li>
+    <li>空相册：独立空态（插画 ＋ 引导文案 ＋ 登录/上传按钮），替代网格里的虚线格。</li>
+    <li>灯箱、批量压缩上传、进度条、描述编辑全部保留，只换样式令牌。</li>
+  </ul>
+
+  <h3>用户中心：双栏（个人卡＋内容区）</h3>
+  <div class="side">
+    <div class="wire">
+      <p class="cap">桌面</p>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="col" style="flex:0 0 30%">
+          <div class="blk">头像 ＋ 昵称 ＋ 签名</div>
+          <div class="row" style="flex-wrap:nowrap"><div class="blk center grow">祝福 N</div><div class="blk center grow">照片 N</div><div class="blk center grow">好友 N</div></div>
+          <div class="row"><div class="blk grow">编辑资料</div><div class="blk ghost grow">退出登录</div></div>
+        </div>
+        <div class="col grow">
+          <div class="blk">分段导航：我的祝福 · 相册 · 回复 · 好友 · 资料</div>
+          <div class="blk grow" style="min-height:120px">当前分段内容</div>
+        </div>
+      </div>
+    </div>
+    <div class="wire">
+      <p class="cap">移动</p>
+      <div class="blk">头像 ＋ 昵称 ＋ 签名 ＋ 统计</div>
+      <div class="blk">分段导航（横滑）</div>
+      <div class="blk grow" style="min-height:110px">当前分段内容</div>
+    </div>
+  </div>
+  <ul>
+    <li>五页签的 <code>el-tabs</code> 换成自有分段导航：桌面纵向随内容左对齐，移动端横滑；交互（点统计跳对应分段）保留。</li>
+    <li>资料头图从全宽红金渐变横幅改为左栏个人卡，去渐变；统计数字 tabular-nums。</li>
+    <li>各分段内表单、列表逻辑不动。</li>
+  </ul>
+
+  <h3>认证三页：分栏式</h3>
+  <div class="side">
+    <div class="wire">
+      <p class="cap">桌面 ≥1024px</p>
+      <div class="row" style="flex-wrap:nowrap">
+        <div class="col dark" style="flex:0 0 40%;gap:6px">
+          <div class="blk dark center grow">品牌栏：品牌语 ＋ 细纹理（纯色，无图）</div>
+        </div>
+        <div class="col grow">
+          <div class="blk ghost center">右栏 surface</div>
+          <div class="blk grow" style="min-height:100px">标题 ＋ 表单（账号/密码/验证码） ＋ 提交 ＋ 底部链接</div>
+        </div>
+      </div>
+    </div>
+    <div class="wire">
+      <p class="cap">移动</p>
+      <div class="blk">小 logo ＋ 标题</div>
+      <div class="blk grow" style="min-height:110px">表单 ＋ 提交 ＋ 底部链接</div>
+    </div>
+  </div>
+  <ul>
+    <li>从「全幅背景图＋毛玻璃半透卡」改为分栏：左栏纯色品牌面（移动端隐藏），右栏实底表单，可读性问题一次解决。</li>
+    <li>登录/注册/找回密码三页同构；表单结构与验证码逻辑不变。</li>
+  </ul>
+
+  <h3>404</h3>
+  <p class="sec-lead">新内容壳 ＋ 大号 404 数字 ＋ 一幅线性 SVG 小景 ＋ 「返回首页」主按钮，替换现在的极简占位。</p>
+</section>
+
+<!-- ======== 06 组件规范 ======== -->
+<section id="s6" data-od-id="components">
+  <div class="sec-eyebrow">06 / COMPONENTS</div>
+  <h2>组件规范</h2>
+
+  <h3>图标</h3>
+  <div class="note">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+    <span>新建 <code>src/components/icons/</code>，统一 24px 网格、1.7px 描边、<code>currentColor</code>、圆头圆角。聊天内全部 emoji（搜索、拍一拍、更多、发图、贴纸、短语、置顶、免打扰、空状态）替换为 SVG；element-plus 自带图标继续用于通用场景。若接受新增依赖，可引入 lucide-vue-next 直接对齐这套规格。</span>
+  </div>
+
+  <h3>按钮</h3>
+  <div class="card" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+    <span class="btn primary">主操作</span>
+    <span class="btn secondary">次操作</span>
+    <span class="btn ghost">幽灵</span>
+    <span class="btn ghost" style="border:0;padding-left:0;text-decoration:underline;text-underline-offset:3px">文字</span>
+    <span class="btn secondary sm">小</span>
+    <span class="btn primary lg">大 / 表单提交</span>
+  </div>
+  <ul>
+    <li>四型（主/次/幽灵/文字）× 三尺寸（高度 30/36/44），全部纯色；主按钮唯一允许 accent 填充，hover 加深、禁用降透明度，不再维护渐变补丁。</li>
+    <li>全局 CSS 里的 <code>.el-button--primary</code> 渐变规则删除，Element Plus 主色指向 accent 即可。</li>
+  </ul>
+
+  <h3>聊天气泡</h3>
+  <div class="card chatdemo">
+    <span class="bubble-peer">对方消息：surface ＋ 1px 边框，圆角朝发送者一侧收 4px。</span>
+    <span class="bubble-mine">我的消息：深墨底白字，去红金渐变；已读回执用小字色点。</span>
+  </div>
+  <ul>
+    <li>图片与贴纸消息无底色无边框；引用块为中性左线＋淡底；@ 提及用 accent-strong 加重。</li>
+    <li>回应 chip：面＋边框；自己回应过的用 accent-strong 描边，不再用金色。</li>
+  </ul>
+
+  <h3>其他</h3>
+  <div class="grid2x2">
+    <div class="card"><b>卡片</b><p>surface ＋ 1px border ＋ 圆角 12；悬浮层（下拉/弹窗/灯箱）才允许阴影。卡片内不再嵌套同规格卡片。</p></div>
+    <div class="card"><b>头像</b><p>去渐变底：默认中性灰底＋首字，可选按昵称哈希取 6 色低饱和底色板；现有 <code>avatar-peer/avatar-mine</code> 作用域样式随令牌迁移。</p></div>
+    <div class="card"><b>chip / 徽标</b><p>未读、@我、置顶、免打扰统一：12px 字、胶囊、面＋边框；数字类徽标用 accent-soft 底 ＋ accent-strong 字，对比度达标。</p></div>
+    <div class="card"><b>空状态</b><p>EmptyState 统一升级：线性 SVG 插画 ＋ 一句文案 ＋ 可选动作按钮；区分未登录/无结果/无数据三种文案的逻辑保留。</p></div>
+  </div>
+</section>
+
+<!-- ======== 07 响应式与可达性 ======== -->
+<section id="s7" data-od-id="responsive">
+  <div class="sec-eyebrow">07 / RESPONSIVE & A11Y</div>
+  <h2>响应式与可达性</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>断点</th><th>导航</th><th>关键行为</th></tr></thead>
+    <tbody>
+      <tr><td>≥1280px</td><td>顶栏主导航</td><td>聊天室三栏（含资料栏）；首页双栏动态区</td></tr>
+      <tr><td>1024–1279px</td><td>顶栏主导航</td><td>聊天室两栏，资料回弹窗；祝福瀑布流三列</td></tr>
+      <tr><td>768–1023px</td><td>顶栏主导航</td><td>聊天室两栏；祝福瀑布流两列；用户中心双栏收窄</td></tr>
+      <tr><td>&lt;768px</td><td>底部 TabBar</td><td>聊天两态切换；瀑布流单列；认证页隐藏品牌栏</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><b>对比度门槻</b>：正文 ≥ 4.5:1，大字号 ≥ 3:1，非文字组件 ≥ 3:1；毛玻璃文字底全部取消。</li>
+    <li><b>触控</b>：所有可点目标 ≥ 24px（聊天工具按钮 28px，回应小钮 24px＋间距豁免）；TabBar 目标 48px 级。</li>
+    <li><b>焦点</b>：保留现有 <code>focus-visible</code> 2px 轮廓并令牌化，focus 色对相邻面 ≥ 3:1。</li>
+    <li><b>键盘与读屏</b>：导航全部用 <code>RouterLink</code>（真实链接）；分段导航用 button ＋ <code>aria-current</code>；表单 label 结构不变；<code>html lang="zh-CN"</code> 不变。</li>
+    <li><b>减动效</b>：保留全局 <code>prefers-reduced-motion</code> 规则；弹幕在该模式下自动停用。</li>
+  </ul>
+</section>
+
+<!-- ======== 08 实施路线图 ======== -->
+<section id="s8" data-od-id="roadmap">
+  <div class="sec-eyebrow">08 / ROADMAP</div>
+  <h2>实施路线图</h2>
+  <p class="sec-lead">四个阶段，每个阶段独立可验收；工作量按人日估算，仅供排期参考。每阶段结束跑一轮 <code>pnpm type-check / oxlint / eslint / build</code>，并按 1440 / 1024 / 768 / 390 四个宽度手测游客与登录两种状态。</p>
+  <div class="tbl"><table>
+    <thead><tr><th>阶段</th><th>内容</th><th>涉及文件</th><th>预估</th></tr></thead>
+    <tbody>
+      <tr><td><b>P0 令牌</b></td><td>色板/字阶/圆角/阴影令牌替换，EP 主色映射，删渐变按钮补丁</td><td><code>style.css</code></td><td>0.5 人日</td></tr>
+      <tr><td><b>P1 壳</b></td><td>顶栏重写（含主导航）、新增移动 TabBar、删 SideDock、页脚瘦身</td><td><code>HeaderView.vue</code> 重写 · 新增 <code>AppTabBar.vue</code> · 删 <code>SideDock.vue</code> · <code>FooterView.vue</code> · <code>App.vue</code></td><td>1 人日</td></tr>
+      <tr><td><b>P2 页面</b></td><td>PageShell 重构；首页/祝福墙/相册/用户中心/认证/404 改版；聊天室应用壳单独一批</td><td><code>PageShell.vue</code> · 五个视图模板区 · <code>ChatView.vue</code>（模板区，脚本逻辑不动） · <code>AuthLayout.vue</code></td><td>2–3 人日</td></tr>
+      <tr><td><b>P3 组件</b></td><td>图标库替换 emoji、气泡/chip/头像/空状态落地、弹幕降噪</td><td>新增 <code>components/icons/</code> · <code>EmptyState.vue</code> · 各视图零散样式</td><td>1–2 人日</td></tr>
+    </tbody>
+  </table></div>
+  <h3>已知风险</h3>
+  <ul>
+    <li>聊天全屏化的高度链：三层 <code>min-h-0</code> 是此前踩过的坑，改造时先定壳高再逐层验证；移动端 <code>showChat</code> 两态切换逻辑不动，只换容器。</li>
+    <li><code>avatar-peer/avatar-mine</code> 作用域样式与 EP 主题色映射随 P0/P2 迁移，避免遗漏导致局部旧色残留。</li>
+    <li><code>el-tabs</code> → 自有分段导航需要补键盘左右键与 <code>role="tablist"</code> 语义（若不换，保留 el-tabs 只重皮也可接受，见 09）。</li>
+    <li>上线前迁移照旧：<code>wrangler d1 migrations apply DB --remote</code> 与本次改动无关，但发布清单里别忘。</li>
+  </ul>
+</section>
+
+<!-- ======== 09 待决问题 ======== -->
+<section id="s9" data-od-id="open-questions">
+  <div class="sec-eyebrow">09 / OPEN QUESTIONS</div>
+  <h2>待决问题</h2>
+  <p class="sec-lead">这四个点方案里已给了倾向性建议，但会改变交互形态，需要你拍板后才能进入实施。</p>
+  <div class="grid2x2">
+    <div class="card"><b>① 弹幕默认收起？</b><p>建议：是。弹幕保留但默认关，祝福墙更安静；实现只是加个开关，成本极低。</p></div>
+    <div class="card"><b>② 相册凑数逻辑取消？</b><p>建议：是。上传入口上移到工具行后，网格不再需要「11＋占位＝12」的凑数，每页改纯 12 张。</p></div>
+    <div class="card"><b>③ 聊天资料改右栏？</b><p>建议：宽屏改右栏（信息不遮消息流），窄屏保留弹窗。若想控成本，也可以全端保留弹窗，只重皮。</p></div>
+    <div class="card"><b>④ 用户中心换掉 el-tabs？</b><p>建议：换自有分段导航（视觉统一）。保守选项是保留 el-tabs 只重皮，P3 工作量更小。</p></div>
+  </div>
+  <div class="note" style="margin-top:14px">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5"/><path d="M12 15.8v.2"/></svg>
+    <span>暗色模式：本次不做。但所有令牌已按用途命名，二期加 <code>[data-theme="dark"]</code> 覆盖一层变量即可，不需要改组件。</span>
+  </div>
+</section>
+
+<footer>
+  <span>一起过新年 · 整体布局重设计方案 v1</span>
+  <span>评审通过后按 P0→P3 实施，每阶段独立验收</span>
+</footer>
+
+</div>
+</body>
+</html>

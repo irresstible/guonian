@@ -11,6 +11,8 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AppIcon: typeof import('./components/AppIcon.vue')['default']
+    AppTabBar: typeof import('./components/AppTabBar.vue')['default']
     AuthLayout: typeof import('./components/AuthLayout.vue')['default']
     BannerView: typeof import('./components/BannerView.vue')['default']
     CountDown: typeof import('./components/CountDown.vue')['default']
@@ -21,17 +23,19 @@ declare module 'vue' {
     ElCarouselItem: typeof import('element-plus/es')['ElCarouselItem']
     ElCheckbox: typeof import('element-plus/es')['ElCheckbox']
     ElDialog: typeof import('element-plus/es')['ElDialog']
+    ElDropdown: typeof import('element-plus/es')['ElDropdown']
+    ElDropdownItem: typeof import('element-plus/es')['ElDropdownItem']
+    ElDropdownMenu: typeof import('element-plus/es')['ElDropdownMenu']
     ElForm: typeof import('element-plus/es')['ElForm']
     ElFormItem: typeof import('element-plus/es')['ElFormItem']
     ElIcon: typeof import('element-plus/es')['ElIcon']
+    ElImage: typeof import('element-plus/es')['ElImage']
     ElInput: typeof import('element-plus/es')['ElInput']
     ElPagination: typeof import('element-plus/es')['ElPagination']
     ElPopover: typeof import('element-plus/es')['ElPopover']
     ElProgress: typeof import('element-plus/es')['ElProgress']
     ElSkeleton: typeof import('element-plus/es')['ElSkeleton']
     ElSlider: typeof import('element-plus/es')['ElSlider']
-    ElTabPane: typeof import('element-plus/es')['ElTabPane']
-    ElTabs: typeof import('element-plus/es')['ElTabs']
     ElUpload: typeof import('element-plus/es')['ElUpload']
     EmojiPicker: typeof import('./components/EmojiPicker.vue')['default']
     EmptyState: typeof import('./components/EmptyState.vue')['default']
@@ -45,7 +49,6 @@ declare module 'vue' {
     PhotoLightbox: typeof import('./components/PhotoLightbox.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
-    SideDock: typeof import('./components/SideDock.vue')['default']
     WishCard: typeof import('./components/WishCard.vue')['default']
     WishDanmaku: typeof import('./components/WishDanmaku.vue')['default']
   }

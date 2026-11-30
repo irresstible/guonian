@@ -6,33 +6,21 @@ const contactEmail = 'newsyear@outlook.com'
 </script>
 
 <template>
-  <!-- 页脚只保留品牌、简介与联系方式，页面入口统一由右侧快捷栏承担 -->
-  <footer class="border-t border-line bg-canvas">
+  <!-- 一行式页脚：品牌 · 邮箱 · 版权；聊天室不渲染 -->
+  <footer class="border-t border-line bg-surface">
     <div
-      class="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-10 sm:flex-row sm:items-start sm:justify-between"
+      class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 pt-5 pb-[calc(1.25rem+3.5rem+env(safe-area-inset-bottom))] text-xs text-ink-400 md:pb-5"
     >
-      <div>
-        <p class="text-base font-semibold text-ink-800">一起过新年</p>
-        <p class="mt-2 max-w-sm text-sm leading-6 text-ink-500">
-          写下祝福，许下心愿，把新年的温暖留在这里。
-        </p>
-      </div>
-
-      <div class="text-sm">
-        <p class="font-medium text-ink-800">联系我们</p>
-        <a
-          :href="`mailto:${contactEmail}`"
-          class="mt-3 inline-flex items-center gap-1.5 text-ink-500 no-underline transition hover:text-brand-600"
-        >
-          <el-icon><Message /></el-icon>
+      <p class="flex items-center gap-2">
+        <span class="text-sm font-medium text-ink-700">一起过新年</span>
+        <span>写祝福 · 聊近况 · 存照片</span>
+      </p>
+      <p class="flex items-center gap-3">
+        <a :href="`mailto:${contactEmail}`" class="no-underline transition hover:text-accent-strong">
           {{ contactEmail }}
         </a>
-        <p class="mt-3 text-xs leading-5 text-ink-400">问题反馈、合作交流，欢迎来信。</p>
-      </div>
-    </div>
-
-    <div class="border-t border-line py-4">
-      <p class="text-center text-xs text-ink-400">© {{ year }} 一起过新年 · 保留所有权利</p>
+        <span>© {{ year }} 保留所有权利</span>
+      </p>
     </div>
   </footer>
 </template>

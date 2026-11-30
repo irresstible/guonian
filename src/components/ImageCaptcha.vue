@@ -38,7 +38,7 @@ defineExpose({ refresh })
 <template>
   <button
     type="button"
-    class="flex h-10 w-30 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-gray-200 bg-gray-100 p-0 text-xs text-gray-500"
+    class="flex h-10 w-30 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-line bg-canvas p-0 text-xs text-ink-400"
     title="看不清？点击换一张"
     @click="refresh"
   >

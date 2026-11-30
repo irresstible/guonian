@@ -2,7 +2,7 @@ import type { Env } from './env'
 
 // 图片二进制统一存 KV，D1 只保留键与 MIME。
 // 键格式：img:<kind>:<uuid>，每次写入生成新键，天然不可变，便于长缓存。
-export type ImageKind = 'photo' | 'avatar' | 'wish' | 'wish-avatar' | 'reply'
+export type ImageKind = 'photo' | 'avatar' | 'wish' | 'wish-avatar' | 'reply' | 'chat'
 
 export async function putImage(env: Env, kind: ImageKind, bytes: ArrayBuffer): Promise<string> {
   const key = `img:${kind}:${crypto.randomUUID()}`

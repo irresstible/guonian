@@ -7,6 +7,17 @@ export interface ChatReactionDto {
   mine: boolean
 }
 
+export type ChatMessageKindDto = 'text' | 'image' | 'sticker'
+
+export interface ChatReplyPreviewDto {
+  id: number
+  senderId: number
+  content: string
+  kind: ChatMessageKindDto
+  revoked: boolean
+  imageUrl: string | null
+}
+
 export interface MessageDto {
   id: number
   senderId: number
@@ -14,6 +25,18 @@ export interface MessageDto {
   content: string
   createdAt: string
   reactions?: ChatReactionDto[]
+  // 消息类型，缺省按文本处理
+  kind?: ChatMessageKindDto
+  // 是否已撤回
+  revoked?: boolean
+  // 图片消息地址
+  imageUrl?: string | null
+  // 引用回复的摘要
+  replyTo?: ChatReplyPreviewDto | null
+  // @提及的用户 id
+  mentions?: number[]
+  // 自己发出的消息对方是否已读
+  read?: boolean
 }
 
 export interface FriendOverviewDto {
@@ -21,6 +44,8 @@ export interface FriendOverviewDto {
   account: string
   name: string
   unread: number
+  pinned?: boolean
+  muted?: boolean
   lastMessage: MessageDto | null
 }
 
@@ -64,19 +89,72 @@ export const fetchFriendProfile = (
 export const fetchMessages = (
   friendId: number,
   since?: number,
-): Promise<{ ok: true; messages: MessageDto[] }> =>
-  apiRequest<{ ok: true; messages: MessageDto[] }>(
+): Promise<{ ok: true; messages: MessageDto[]; peerLastReadId?: number }> =>
+  apiRequest<{ ok: true; messages: MessageDto[]; peerLastReadId?: number }>(
     `/friends/${friendId}/messages${since && since > 0 ? `?since=${since}` : ''}`,
   )
 
+// 发送消息：图片走 multipart，文本/贴纸/引用走 JSON
+export interface SendMessagePayload {
+  content?: string
+  image?: File | null
+  sticker?: string
+  replyToId?: number | null
+}
+
 export const sendChatMessage = (
   friendId: number,
-  content: string,
-): Promise<{ ok: true; message: MessageDto }> =>
-  apiRequest<{ ok: true; message: MessageDto }>(`/friends/${friendId}/messages`, {
+  payload: SendMessagePayload | string,
+): Promise<{ ok: true; message: MessageDto }> => {
+  const input: SendMessagePayload = typeof payload === 'string' ? { content: payload } : payload
+
+  if (input.image) {
+    const form = new FormData()
+    if (input.content) form.set('content', input.content)
+    if (input.replyToId) form.set('replyToId', String(input.replyToId))
+    form.set('image', input.image, input.image.name || 'chat.webp')
+    return apiRequest<{ ok: true; message: MessageDto }>(`/friends/${friendId}/messages`, {
+      method: 'POST',
+      body: form,
+    })
+  }
+
+  return apiRequest<{ ok: true; message: MessageDto }>(`/friends/${friendId}/messages`, {
     method: 'POST',
-    body: { content },
+    body: {
+      content: input.content ?? '',
+      sticker: input.sticker,
+      replyToId: input.replyToId ?? undefined,
+    },
   })
+}
+
+// 撤回消息：本人发出后 2 分钟内可撤回
+export const revokeMessage = (messageId: number): Promise<{ ok: true }> =>
+  apiRequest<{ ok: true }>(`/messages/${messageId}`, { method: 'DELETE' })
+
+// 会话内搜索
+export const searchMessages = (
+  friendId: number,
+  keyword: string,
+): Promise<{ ok: true; messages: MessageDto[] }> =>
+  apiRequest<{ ok: true; messages: MessageDto[] }>(
+    `/friends/${friendId}/search?q=${encodeURIComponent(keyword)}`,
+  )
+
+// 正在输入：只广播给对方，不落库
+export const sendTyping = (friendId: number): Promise<{ ok: true }> =>
+  apiRequest<{ ok: true }>(`/friends/${friendId}/typing`, { method: 'POST' })
+
+// 拍一拍：纯实时事件
+export const nudgeFriend = (friendId: number): Promise<{ ok: true }> =>
+  apiRequest<{ ok: true }>(`/friends/${friendId}/nudge`, { method: 'POST' })
+
+export const toggleFriendPin = (friendId: number): Promise<{ ok: true; pinned: boolean }> =>
+  apiRequest<{ ok: true; pinned: boolean }>(`/friends/${friendId}/pin`, { method: 'POST' })
+
+export const toggleFriendMute = (friendId: number): Promise<{ ok: true; muted: boolean }> =>
+  apiRequest<{ ok: true; muted: boolean }>(`/friends/${friendId}/mute`, { method: 'POST' })
 
 // 消息表情回应：再次请求即取消
 export const toggleMessageReaction = (

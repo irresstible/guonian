@@ -6,6 +6,8 @@ export interface WishReply {
   name: string
   content: string
   time: string
+  // 指向的楼层 id：null 表示根楼层；卡片据此构建多层折叠楼
+  parentId: number | null
   // 回复者账号：用于判断能否撤回
   author?: string
   // 回复者头像：没有则回退到昵称首字
@@ -71,6 +73,10 @@ export interface Friend {
   name: string
   // 好友账号：新好友才有，用于和注册账号一一对应
   account?: string
+  // 会话置顶：仅影响本人
+  pinned?: boolean
+  // 会话免打扰：仅影响本人
+  muted?: boolean
 }
 
 // 消息表情回应
@@ -78,6 +84,19 @@ export interface ChatReaction {
   emoji: string
   count: number
   mine: boolean
+}
+
+// 消息类型：文本 / 图片 / 贴纸
+export type ChatMessageKind = 'text' | 'image' | 'sticker'
+
+// 被引用消息的摘要
+export interface ChatReplyPreview {
+  id: number
+  senderId: number
+  content: string
+  kind: ChatMessageKind
+  revoked: boolean
+  imageUrl?: string | null
 }
 
 // 一条聊天消息
@@ -91,8 +110,22 @@ export interface ChatMessage {
   time: string
   // 消息日期（YYYY-MM-DD）：用于会话里的日期分隔线，旧消息可能没有
   date?: string
+  // 发送时间戳（毫秒）：用于判断撤回时限
+  at?: number
   // 表情回应：双方都能添加
   reactions?: ChatReaction[]
+  // 消息类型，缺省按文本处理
+  kind?: ChatMessageKind
+  // 图片消息地址；撤回后为空
+  imageUrl?: string | null
+  // 是否已撤回
+  revoked?: boolean
+  // 引用回复：被引用消息的摘要
+  replyTo?: ChatReplyPreview | null
+  // @提及的用户 id
+  mentions?: number[]
+  // 自己发出的消息对方是否已读
+  read?: boolean
 }
 
 // 好友申请：全局共享，发送后需对方同意才会成为好友

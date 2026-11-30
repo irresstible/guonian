@@ -31,6 +31,7 @@ const toReply = (dto: WishReplyDto): WishReply => ({
   name: dto.name,
   content: dto.content,
   time: formatTime(dto.createdAt),
+  parentId: dto.parentId ?? null,
   author: dto.author ?? undefined,
   avatar: dto.avatarUrl ?? undefined,
   image: dto.imageUrl ?? undefined,
@@ -160,9 +161,14 @@ export const useWishStore = defineStore('wish', () => {
     if (existed) total.value = Math.max(0, total.value - 1)
   }
 
-  // 回复祝福：回复追加到对应祝福下，与当前登录账号绑定，可附带动图
-  const addReply = async (wishId: number, content: string, image?: File | null): Promise<void> => {
-    const { reply } = await createReply(wishId, content, image)
+  // 回复祝福：回复追加到对应祝福下，与当前登录账号绑定，可附带动图；parentId 指定挂在哪一楼下
+  const addReply = async (
+    wishId: number,
+    content: string,
+    image?: File | null,
+    parentId?: number | null,
+  ): Promise<void> => {
+    const { reply } = await createReply(wishId, content, image, parentId)
     const next = toReply(reply)
     // 按 id 去重，避免重复提交或实时刷新造成同一楼层重复
     const append = (list: Wish[]) => {
@@ -175,11 +181,28 @@ export const useWishStore = defineStore('wish', () => {
     append(myWishes.value)
   }
 
-  // 撤回回复：仅回复作者本人能撤回
+  // 撤回回复：仅回复作者本人能撤回；子回复随父楼层一并撤回（服务端级联删除）
   const removeReply = async (wishId: number, replyId: number): Promise<void> => {
     await deleteReply(wishId, replyId)
-    const target = wishes.value.find((item) => item.id === wishId)
-    if (target) target.replies = target.replies.filter((item) => item.id !== replyId)
+    const dropGone = (list: Wish[]) => {
+      const target = list.find((item) => item.id === wishId)
+      if (!target) return
+      const gone = new Set<number>([replyId])
+      // 本地同步级联：父楼层被撤回时其子回复也不再展示
+      let grew = true
+      while (grew) {
+        grew = false
+        for (const reply of target.replies) {
+          if (reply.parentId && gone.has(reply.parentId) && !gone.has(reply.id)) {
+            gone.add(reply.id)
+            grew = true
+          }
+        }
+      }
+      target.replies = target.replies.filter((reply) => !gone.has(reply.id))
+    }
+    dropGone(wishes.value)
+    dropGone(myWishes.value)
   }
 
   // 表情回应：服务端返回最新计数，本地同步已选状态

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Picture } from '@element-plus/icons-vue'
 import { ApiRequestError } from '@/api/http'
@@ -41,6 +41,89 @@ const reacting = ref<string | null>(null)
 const replying = ref(false)
 const replyText = ref('')
 const submitting = ref(false)
+// 回复目标：指向某楼层则作为其子回复；null 表示新的根楼层
+const replyTo = ref<WishReply | null>(null)
+
+// ---------- 多层折叠楼 ----------
+// 根楼层默认只展开前 2 楼，其余收进「展开其余 N 楼」
+const floorsExpanded = ref(false)
+// 每个带子回复的楼层可单独折叠其子树（默认收起）
+const expandedThreads = ref(new Set<number>())
+// 子回复缩进限位：超过三层的不再继续右移，避免窄卡片里挤成一条线
+const MAX_INDENT_DEPTH = 3
+
+interface ReplyNode {
+  reply: WishReply
+  children: ReplyNode[]
+  depth: number
+}
+
+// 由拍平的回复列表构建楼中楼：parentId 指向同卡片内的楼层即为其子回复
+const replyRoots = computed<ReplyNode[]>(() => {
+  const nodes = new Map<number, ReplyNode>()
+  for (const reply of props.wish.replies) {
+    nodes.set(reply.id, { reply, children: [], depth: 0 })
+  }
+  const roots: ReplyNode[] = []
+  for (const reply of props.wish.replies) {
+    const node = nodes.get(reply.id)!
+    const parent = reply.parentId ? nodes.get(reply.parentId) : undefined
+    // 父楼层不存在（已撤回/脏数据）时回退为根楼层，保证楼层不丢
+    if (parent && parent !== node) parent.children.push(node)
+    else roots.push(node)
+  }
+  const assignDepth = (list: ReplyNode[], depth: number) => {
+    for (const node of list) {
+      node.depth = depth
+      assignDepth(node.children, depth + 1)
+    }
+  }
+  assignDepth(roots, 0)
+  return roots
+})
+
+// 可见根楼层：整体折叠时只显示前 2 楼
+const visibleRoots = computed(() =>
+  floorsExpanded.value ? replyRoots.value : replyRoots.value.slice(0, 2),
+)
+// 隐藏的根楼层数：展开时为 0，收起时只算真正被藏住的
+const hiddenFloorCount = computed(() =>
+  floorsExpanded.value ? 0 : Math.max(0, replyRoots.value.length - 2),
+)
+
+// 渲染列表：父楼层展开时递归铺开子回复，深度限位只影响缩进不影响层级本身
+const renderFloors = computed(() => {
+  const list: { node: ReplyNode; rootIndex: number }[] = []
+  const walk = (nodes: ReplyNode[], rootIndex: number) => {
+    for (const node of nodes) {
+      list.push({ node, rootIndex })
+      if (node.children.length && expandedThreads.value.has(node.reply.id)) {
+        walk(node.children, rootIndex)
+      }
+    }
+  }
+  visibleRoots.value.forEach((node, index) => walk([node], index))
+  return list
+})
+
+const toggleThread = (id: number) => {
+  const next = new Set(expandedThreads.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedThreads.value = next
+}
+
+// 展开某楼层到根的全部祖先，保证「回复某楼」后目标可见
+const ensureAncestorsExpanded = (replyId: number) => {
+  const parentOf = new Map(props.wish.replies.map((r) => [r.id, r.parentId ?? null]))
+  let cursor: number | null = parentOf.get(replyId) ?? null
+  const next = new Set(expandedThreads.value)
+  while (cursor) {
+    next.add(cursor)
+    cursor = parentOf.get(cursor) ?? null
+  }
+  expandedThreads.value = next
+}
 
 // 回复动图：本地预览，发送成功后清空
 const replyImage = ref<File | null>(null)
@@ -83,22 +166,30 @@ const initial = (name: string) => name.slice(0, 1)
 // 只有本人发的回复允许撤回
 const canWithdraw = (reply: WishReply) => !!props.account && reply.author === props.account
 
-const toggleReply = () => {
-  replying.value = !replying.value
-  if (!replying.value) {
-    replyText.value = ''
-    clearReplyImage()
-    return
-  }
-  // 打开回复框时默认 @ 上一位，直接接龙
-  const last = props.wish.replies[props.wish.replies.length - 1]
-  if (last && !replyText.value) replyText.value = `@${last.name} `
+const closeReplyBox = () => {
+  replying.value = false
+  replyTo.value = null
+  replyText.value = ''
+  clearReplyImage()
 }
 
-// 点击某条回复：@ 该楼层并展开输入框
-const startReplyTo = (reply: WishReply) => {
+const toggleReply = () => {
+  if (replying.value) {
+    closeReplyBox()
+    return
+  }
+  // 新根楼层：不预填 @；想接龙某一楼用楼层行的「回复」
   replying.value = true
-  replyText.value = `@${reply.name} `
+  replyTo.value = null
+}
+
+// 回复指定楼层：作为其子回复挂载，并保证目标楼层与祖先链可见
+const startReplyTo = (node: ReplyNode) => {
+  replying.value = true
+  replyTo.value = node.reply
+  floorsExpanded.value = true
+  ensureAncestorsExpanded(node.reply.id)
+  if (!replyText.value) replyText.value = `@${node.reply.name} `
 }
 
 // 插入表情：追加到回复内容末尾，超过字数上限则忽略
@@ -130,9 +221,16 @@ const submitReply = async () => {
   }
   submitting.value = true
   try {
-    await wishStore.addReply(props.wish.id, text, replyImage.value)
+    await wishStore.addReply(props.wish.id, text, replyImage.value, replyTo.value?.id ?? null)
     replyText.value = ''
     clearReplyImage()
+    // 发布后保证新楼层可见：子回复展开其楼层，根楼层展开整体列表
+    if (replyTo.value) {
+      expandedThreads.value = new Set([...expandedThreads.value, replyTo.value.id])
+    } else {
+      floorsExpanded.value = true
+    }
+    replyTo.value = null
     replying.value = false
     ElMessage.success('回复已发布')
   } catch (error) {
@@ -187,8 +285,8 @@ const shareWish = async () => {
 
 <template>
   <article
-    class="break-inside-avoid rounded-2xl bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
-    :class="highlighted ? 'ring-2 ring-gold-400' : 'ring-1 ring-black/5'"
+    class="break-inside-avoid rounded-xl border bg-surface p-5 transition"
+    :class="highlighted ? 'border-accent bg-accent-soft/30' : 'border-line'"
   >
     <!-- 发布者信息 -->
     <div class="flex items-center gap-3">
@@ -214,7 +312,7 @@ const shareWish = async () => {
       :src="wish.image"
       alt="祝福动图"
       loading="lazy"
-      class="mt-3 w-full rounded-xl ring-1 ring-black/5"
+      class="mt-3 w-full rounded-lg border border-line"
     />
 
     <!-- 表情互动：登录后可一键回应，再次点击取消 -->
@@ -223,11 +321,11 @@ const shareWish = async () => {
         v-for="reaction in REACTIONS"
         :key="reaction"
         type="button"
-        class="flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-sm ring-1 transition disabled:cursor-not-allowed disabled:opacity-60"
+        class="flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-sm transition disabled:cursor-not-allowed disabled:opacity-60"
         :class="
           hasReacted(reaction)
-            ? 'bg-brand-50 text-brand-700 ring-brand-200'
-            : 'bg-black/5 text-ink-600 ring-transparent hover:bg-black/10'
+            ? 'border-accent bg-accent-soft text-accent-strong'
+            : 'border-line bg-canvas text-ink-600 hover:border-ink-300'
         "
         :disabled="reacting !== null"
         :title="hasReacted(reaction) ? '取消回应' : '送一个回应'"
@@ -240,46 +338,88 @@ const shareWish = async () => {
       </button>
     </div>
 
-    <!-- 回复列表：就地追加在祝福条目下 -->
-    <ul v-if="wish.replies.length" class="mt-3 space-y-2 border-t border-line pt-3">
-      <li v-for="(reply, index) in wish.replies" :key="reply.id" class="flex items-start gap-2">
-        <el-avatar :size="24" :src="reply.avatar || undefined" :alt="reply.name">
-          {{ initial(reply.name) }}
+    <!-- 回复楼：多层嵌套；根楼层默认只展示前 2 楼，带子回复的楼层可单独收起 -->
+    <div v-if="replyRoots.length" class="mt-3 space-y-2 border-t border-line pt-3">
+      <div
+        v-for="{ node, rootIndex } in renderFloors"
+        :key="node.reply.id"
+        class="flex items-start gap-2"
+        :class="node.depth > 0 ? 'border-l-2 border-line pl-3' : ''"
+        :style="
+          node.depth > 0
+            ? { marginLeft: `${Math.min(node.depth, MAX_INDENT_DEPTH) * 12}px` }
+            : undefined
+        "
+      >
+        <el-avatar :size="24" :src="node.reply.avatar || undefined" :alt="node.reply.name">
+          {{ initial(node.reply.name) }}
         </el-avatar>
         <div class="min-w-0 flex-1">
           <p class="text-xs text-ink-400">
-            <span class="mr-1 text-[11px]">第 {{ index + 1 }} 楼</span>
-            <span class="font-medium text-ink-700">{{ reply.name }}</span>
-            <span class="ml-2">{{ reply.time }}</span>
+            <span v-if="node.depth === 0" class="mr-1 text-[11px]">第 {{ rootIndex + 1 }} 楼</span>
+            <span class="font-medium text-ink-700">{{ node.reply.name }}</span>
+            <span class="ml-2">{{ node.reply.time }}</span>
           </p>
           <p
-            v-if="reply.content"
+            v-if="node.reply.content"
             class="mt-0.5 whitespace-pre-wrap wrap-break-word text-sm leading-relaxed text-ink-700"
           >
-            {{ reply.content }}
+            {{ node.reply.content }}
           </p>
           <img
-            v-if="reply.image"
-            :src="reply.image"
+            v-if="node.reply.image"
+            :src="node.reply.image"
             alt="回复动图"
             loading="lazy"
-            class="mt-1 max-h-40 rounded-lg ring-1 ring-black/5"
+            class="mt-1 max-h-40 rounded-lg border border-line"
           />
         </div>
         <div class="flex shrink-0 items-center gap-1">
-          <el-button v-if="canReply" link size="small" @click="startReplyTo(reply)">回复</el-button>
+          <!-- 子回复折叠开关：默认收起，点开显示该楼下的整棵子树 -->
+          <button
+            v-if="node.children.length"
+            type="button"
+            class="cursor-pointer rounded px-1 text-xs text-ink-400 transition hover:text-accent-strong"
+            :aria-expanded="expandedThreads.has(node.reply.id)"
+            @click="toggleThread(node.reply.id)"
+          >
+            {{
+              expandedThreads.has(node.reply.id)
+                ? '收起回复'
+                : `展开 ${node.children.length} 条回复`
+            }}
+          </button>
+          <el-button v-if="canReply" link size="small" @click="startReplyTo(node)">回复</el-button>
           <el-button
-            v-if="canWithdraw(reply)"
+            v-if="canWithdraw(node.reply)"
             link
             type="danger"
             size="small"
-            @click="removeReply(reply)"
+            @click="removeReply(node.reply)"
           >
             撤回
           </el-button>
         </div>
-      </li>
-    </ul>
+      </div>
+
+      <!-- 整体折叠：根楼层超过 2 楼时其余收进这里 -->
+      <button
+        v-if="hiddenFloorCount > 0"
+        type="button"
+        class="cursor-pointer rounded px-1 text-xs font-medium text-accent-strong transition hover:underline"
+        @click="floorsExpanded = true"
+      >
+        展开其余 {{ hiddenFloorCount }} 楼
+      </button>
+      <button
+        v-else-if="replyRoots.length > 2"
+        type="button"
+        class="cursor-pointer rounded px-1 text-xs text-ink-400 transition hover:text-accent-strong"
+        @click="floorsExpanded = false"
+      >
+        收起楼层
+      </button>
+    </div>
 
     <!-- 操作栏：分享常驻；本人显示编辑/删除，非本人显示回复 -->
     <div class="mt-3 flex items-center justify-end gap-1 border-t border-line pt-2">
@@ -303,12 +443,29 @@ const shareWish = async () => {
 
     <!-- 回复输入框：就地展开，不跳转页面 -->
     <div v-if="replying" class="mt-2">
+      <!-- 回复目标：指向楼层时显示，可取消改回根楼层 -->
+      <div
+        v-if="replyTo"
+        class="mb-2 flex items-center gap-1.5 rounded-lg bg-canvas px-2.5 py-1.5 text-xs text-ink-500"
+      >
+        回复
+        <span class="font-medium text-accent-strong">{{ replyTo.name }}</span>
+        的楼层，将作为子回复
+        <button
+          type="button"
+          class="ml-auto cursor-pointer rounded px-1 text-ink-400 transition hover:text-ink-700"
+          aria-label="取消回复该楼层，改为发布新楼层"
+          @click="replyTo = null"
+        >
+          ×
+        </button>
+      </div>
       <!-- 动图预览：发送前可移除 -->
       <div v-if="replyPreview" class="relative mb-2 inline-block">
         <img
           :src="replyPreview"
           alt="回复动图预览"
-          class="max-h-32 rounded-lg ring-1 ring-black/5"
+          class="max-h-32 rounded-lg border border-line"
         />
         <button
           type="button"

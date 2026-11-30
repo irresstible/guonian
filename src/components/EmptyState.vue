@@ -18,15 +18,15 @@ const iconComponent = computed(() => (props.icon ? iconMap[props.icon] : null))
 
 <template>
   <div
-    class="flex flex-col items-center gap-5 rounded-3xl border border-line bg-white/90 px-6 py-16 text-center shadow-md shadow-gold-200/40"
+    class="flex flex-col items-center gap-4 rounded-2xl border border-dashed border-line bg-surface/60 px-6 py-14 text-center"
   >
     <div
       v-if="iconComponent"
-      class="flex h-16 w-16 items-center justify-center rounded-full bg-linear-to-br from-brand-500 to-gold-400 text-white shadow-lg shadow-brand-300/40"
+      class="flex h-14 w-14 items-center justify-center rounded-full border border-line bg-canvas text-ink-400"
     >
-      <el-icon class="text-3xl"><component :is="iconComponent" /></el-icon>
+      <el-icon :size="26"><component :is="iconComponent" /></el-icon>
     </div>
-    <p class="text-ink-600">{{ text }}</p>
+    <p class="text-sm text-ink-500">{{ text }}</p>
     <slot />
   </div>
 </template>

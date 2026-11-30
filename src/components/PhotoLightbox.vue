@@ -254,7 +254,7 @@ onUnmounted(() => {
           :key="photo.id"
           type="button"
           class="h-14 w-14 shrink-0 cursor-pointer overflow-hidden rounded-lg ring-2 transition"
-          :class="i === index ? 'ring-brand-500' : 'opacity-70 ring-transparent hover:opacity-100'"
+          :class="i === index ? 'ring-accent' : 'opacity-70 ring-transparent hover:opacity-100'"
           :aria-label="`查看第 ${i + 1} 张`"
           @click="index = i"
         >

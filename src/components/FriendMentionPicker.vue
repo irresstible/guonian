@@ -28,7 +28,7 @@ const pick = (name: string) => {
     <template #reference>
       <button
         type="button"
-        class="flex shrink-0 cursor-pointer items-center justify-center rounded-full leading-none transition hover:bg-black/5"
+        class="flex shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-500 leading-none transition hover:bg-canvas hover:text-ink-700"
         :class="props.small ? 'h-6 w-6 text-sm' : 'h-8 w-8 text-sm'"
         title="@ 好友"
         aria-label="@ 好友"
@@ -47,7 +47,7 @@ const pick = (name: string) => {
       <li v-for="friend in chat.friends" :key="friend.id">
         <button
           type="button"
-          class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-ink-700 transition hover:bg-brand-50"
+          class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-ink-700 transition hover:bg-canvas"
           @click="pick(friend.name)"
         >
           <el-avatar :size="22">{{ friend.name.slice(0, 1) }}</el-avatar>

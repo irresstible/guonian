@@ -3,7 +3,8 @@
 export interface RealtimeEvent {
   // sync 是本地合成的伪事件：每次连接建立后触发，用于补齐断线期间的数据
   type: 'wish' | 'album' | 'chat' | 'friend' | 'sync'
-  action: 'created' | 'updated' | 'deleted'
+  // typing / nudge 只做即时广播，不落库
+  action: 'created' | 'updated' | 'deleted' | 'revoked' | 'read' | 'typing' | 'nudge'
   actor?: number | null
   data?: unknown
 }
