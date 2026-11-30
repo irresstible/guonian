@@ -528,13 +528,16 @@ const removeWish = async (wish: Wish) => {
 </template>
 
 <style scoped>
-/* 发布器输入：去掉内层边框与缩放手柄，与卡片融为一体；左对齐让正文与工具行同一基线 */
+/* 发布器输入：去掉内层边框与缩放手柄，与卡片融为一体；左对齐让正文与工具行同一基线。
+   min-height 兑底：EP autosize 对自定义内边距/行高的计算会差几 px，
+   收起单行时占位文字不再被裁底 */
 .composer-input :deep(.el-textarea__inner) {
   background: transparent;
   box-shadow: none;
-  padding: 6px 0;
+  padding: 8px 0;
   font-size: 15px;
   line-height: 1.6;
+  min-height: 42px !important;
   resize: none;
 }
 
