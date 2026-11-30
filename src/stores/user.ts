@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import {
+  changePassword as changePasswordRequest,
   deleteAccount as deleteAccountRequest,
   fetchMe,
   loginAccount,
@@ -113,6 +114,11 @@ export const useUserStore = defineStore('user', () => {
     applySession(null)
   }
 
+  // 修改密码：服务端校验当前密码后更新；其他已登录设备会被退出，当前会话保留
+  const changePassword = async (currentPassword: string, newPassword: string) => {
+    await changePasswordRequest(currentPassword, newPassword)
+  }
+
   return {
     account,
     serverUser,
@@ -125,6 +131,7 @@ export const useUserStore = defineStore('user', () => {
     saveProfile,
     uploadAvatar,
     deleteAccount,
+    changePassword,
   }
 })
 

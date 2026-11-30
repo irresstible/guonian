@@ -87,6 +87,13 @@ export const deleteAccount = (password: string, confirm: string): Promise<{ ok: 
     body: { password, confirm },
   })
 
+// 修改密码：登录状态下校验当前密码；其他已登录设备会被退出，当前会话保留
+export const changePassword = (currentPassword: string, newPassword: string): Promise<{ ok: true }> =>
+  apiRequest<{ ok: true }>('/auth/me/password', {
+    method: 'POST',
+    body: { currentPassword, newPassword },
+  })
+
 // 找回密码：服务端生成验证码并写入 D1，接口不返回明文
 export const sendPasswordCode = (
   account: string,

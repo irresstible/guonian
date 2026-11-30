@@ -374,6 +374,55 @@ auth.patch('/me', requireAuth, async (c) => {
   return c.json({ ok: true, user })
 })
 
+// 修改密码：登录状态下校验当前密码后更新；其他已登录设备全部退出，当前会话保留
+auth.post('/me/password', requireAuth, async (c) => {
+  const { id: userId } = c.get('user')
+  const body = await readJsonObject(c)
+  const currentPassword = normalizePassword(body.currentPassword)
+  const newPassword = normalizePassword(body.newPassword)
+  if (newPassword === currentPassword) {
+    throw new ApiError(400, 'PASSWORD_UNCHANGED', '新密码不能与当前密码相同')
+  }
+
+  const row = await c.env.DB.prepare(
+    'SELECT password_hash, password_salt, password_iterations FROM users WHERE id = ?',
+  )
+    .bind(userId)
+    .first<{
+      password_hash: string
+      password_salt: string
+      password_iterations: number
+    }>()
+  if (!row) throw new ApiError(401, 'UNAUTHORIZED', '账号不存在')
+
+  const matched = await verifyPassword(
+    currentPassword,
+    row.password_hash,
+    row.password_salt,
+    row.password_iterations,
+  )
+  if (!matched) {
+    throw new ApiError(400, 'INVALID_PASSWORD', '当前密码不正确', { field: 'currentPassword' })
+  }
+
+  const { hash, salt, iterations } = await hashPassword(newPassword)
+  const now = new Date().toISOString()
+  // 当前设备的刷新令牌保留（sha256 后比对），其余已登录会话全部吊销
+  const currentToken = getCookie(c, REFRESH_COOKIE)
+  const currentHash = currentToken ? await sha256Hex(currentToken) : ''
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?,
+         failed_attempts = 0, locked_until = NULL, updated_at = ?
+       WHERE id = ?`,
+    ).bind(hash, salt, iterations, now, userId),
+    c.env.DB.prepare(
+      'UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND token_hash != ?',
+    ).bind(now, userId, currentHash),
+  ])
+  return c.json({ ok: true })
+})
+
 // 注销账户：校验密码与账号确认后，永久删除账号及其全部关联数据
 auth.delete('/me', requireAuth, async (c) => {
   const { id: userId, account } = c.get('user')

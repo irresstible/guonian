@@ -363,6 +363,42 @@ const logout = () => {
   ElMessage.success('已退出登录')
 }
 
+// ---------- 修改密码 ----------
+const passwordForm = reactive({ current: '', next: '', confirm: '' })
+const changingPassword = ref(false)
+
+// 三项都填且两次新密码一致才可提交
+const canChangePassword = computed(
+  () =>
+    passwordForm.current.length >= 6 &&
+    passwordForm.next.length >= 6 &&
+    passwordForm.next === passwordForm.confirm,
+)
+
+const submitPasswordChange = async () => {
+  if (changingPassword.value) return
+  if (passwordForm.next !== passwordForm.confirm) {
+    ElMessage.warning('两次输入的新密码不一致')
+    return
+  }
+  if (passwordForm.next === passwordForm.current) {
+    ElMessage.warning('新密码不能与当前密码相同')
+    return
+  }
+  changingPassword.value = true
+  try {
+    await user.changePassword(passwordForm.current, passwordForm.next)
+    ElMessage.success('密码已修改，其他已登录设备已退出')
+    passwordForm.current = ''
+    passwordForm.next = ''
+    passwordForm.confirm = ''
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '修改失败，请稍后重试')
+  } finally {
+    changingPassword.value = false
+  }
+}
+
 // ---------- 注销账户 ----------
 const deleteDialogVisible = ref(false)
 const deletePassword = ref('')
@@ -642,8 +678,65 @@ const confirmDeleteAccount = async () => {
             </div>
           </div>
 
+          <!-- 账号安全：修改密码；成功后其他设备将被退出，当前设备保持登录 -->
+          <div class="mt-8 rounded-xl border border-line bg-canvas p-4">
+            <p class="text-sm font-semibold text-ink-900">修改密码</p>
+            <p class="mt-1 text-xs leading-relaxed text-ink-500">
+              修改成功后，其他已登录设备会被退出登录，当前设备保持登录状态。
+            </p>
+            <div class="mt-4 grid gap-3 sm:max-w-sm">
+              <div>
+                <label class="mb-1.5 block text-xs text-ink-600" for="pwd-current">当前密码</label>
+                <el-input
+                  id="pwd-current"
+                  v-model="passwordForm.current"
+                  type="password"
+                  show-password
+                  placeholder="请输入当前密码"
+                />
+              </div>
+              <div>
+                <label class="mb-1.5 block text-xs text-ink-600" for="pwd-next">新密码（6-20 位）</label>
+                <el-input
+                  id="pwd-next"
+                  v-model="passwordForm.next"
+                  type="password"
+                  show-password
+                  placeholder="请输入新密码"
+                />
+              </div>
+              <div>
+                <label class="mb-1.5 block text-xs text-ink-600" for="pwd-confirm">确认新密码</label>
+                <el-input
+                  id="pwd-confirm"
+                  v-model="passwordForm.confirm"
+                  type="password"
+                  show-password
+                  placeholder="请再次输入新密码"
+                />
+                <p
+                  v-if="passwordForm.confirm && passwordForm.next !== passwordForm.confirm"
+                  class="mt-1 text-xs text-red-600"
+                  role="alert"
+                >
+                  两次输入的新密码不一致
+                </p>
+              </div>
+              <div class="flex justify-end">
+                <el-button
+                  type="primary"
+                  :loading="changingPassword"
+                  :disabled="!canChangePassword"
+                  @click="submitPasswordChange"
+                >
+                  修改密码
+                </el-button>
+              </div>
+            </div>
+          </div>
+
           <!-- 危险操作：注销后数据不可恢复 -->
-          <div class="mt-8 rounded-xl border border-red-200 bg-red-50/60 p-4">
+          <div class="mt-4 rounded-xl border border-red-200 bg-red-50/60 p-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="min-w-0">
                 <p class="text-sm font-semibold text-red-700">注销账户</p>
