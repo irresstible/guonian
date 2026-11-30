@@ -400,7 +400,7 @@ const formatProfileDate = (iso: string) => {
   return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`
 }
 
-// 切换会话时关闭资料卡与零时状态，避免串到上一个好友
+// 切换会话时关闭资料卡与临时状态，避免串到上一个好友
 watch(
   () => chat.activeFriendId,
   () => {
@@ -494,7 +494,7 @@ const canRevoke = (message: ChatMessage) => {
 
 const revoke = async (message: ChatMessage) => {
   try {
-    await ElMessageBox.confirm('确定撤回这条消息吗？撤回后双方都不可见', '提示', {
+    await ElMessageBox.confirm('确定撤回这条消息吗？撤回后双方都无法查看', '提示', {
       type: 'warning',
       confirmButtonText: '撤回',
       cancelButtonText: '取消',
@@ -767,785 +767,694 @@ const rejectRequest = async (request: FriendRequestDto) => {
         </button>
       </div>
 
-          <!-- 好友申请：有待处理申请时显示数量角标 -->
+      <!-- 好友申请：有待处理申请时显示数量角标 -->
+      <button
+        type="button"
+        class="mx-3 mt-3 flex cursor-pointer items-center gap-3 rounded-xl bg-canvas px-3 py-2.5 text-left transition hover:bg-accent-soft/60"
+        @click="requestVisible = true"
+      >
+        <span
+          class="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-sm font-medium text-ink-600"
+        >
+          新
+          <span
+            v-if="incomingRequests.length"
+            class="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] leading-none text-white ring-2 ring-surface"
+          >
+            {{ incomingRequests.length > 99 ? '99+' : incomingRequests.length }}
+          </span>
+        </span>
+        <span class="flex-1 text-sm text-ink-700">好友申请</span>
+        <span class="shrink-0 text-[11px] text-ink-300">›</span>
+      </button>
+
+      <ul class="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-24 md:pb-2">
+        <li v-for="friend in sortedFriends" :key="friend.id">
           <button
             type="button"
-            class="mx-3 mt-3 flex cursor-pointer items-center gap-3 rounded-xl bg-canvas px-3 py-2.5 text-left transition hover:bg-accent-soft/60"
-            @click="requestVisible = true"
+            class="session-item relative flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition"
+            :class="
+              friend.id === chat.activeFriendId ? 'is-active bg-accent-soft/70' : 'hover:bg-canvas'
+            "
+            @click="selectFriend(friend.id)"
           >
             <span
-              class="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-sm font-medium text-ink-600"
+              class="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-sm font-medium text-ink-600"
             >
-              新
+              {{ friend.name.slice(0, 1) }}
+              <!-- 未读角标：免打扰会话只显示灰点 -->
               <span
-                v-if="incomingRequests.length"
+                v-if="chat.unreadByFriend(friend.id) && !friend.muted"
                 class="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] leading-none text-white ring-2 ring-surface"
               >
-                {{ incomingRequests.length > 99 ? '99+' : incomingRequests.length }}
+                {{ chat.unreadByFriend(friend.id) > 99 ? '99+' : chat.unreadByFriend(friend.id) }}
               </span>
+              <span
+                v-else-if="chat.unreadByFriend(friend.id)"
+                class="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-ink-300 ring-2 ring-surface"
+              />
             </span>
-            <span class="flex-1 text-sm text-ink-700">好友申请</span>
-            <span class="shrink-0 text-[11px] text-ink-300">›</span>
-          </button>
-
-          <ul class="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-24 md:pb-2">
-            <li v-for="friend in sortedFriends" :key="friend.id">
-              <button
-                type="button"
-                class="session-item relative flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition"
-                :class="
-                  friend.id === chat.activeFriendId
-                    ? 'is-active bg-accent-soft/70'
-                    : 'hover:bg-canvas'
-                "
-                @click="selectFriend(friend.id)"
-              >
-                <span
-                  class="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-sm font-medium text-ink-600"
-                >
-                  {{ friend.name.slice(0, 1) }}
-                  <!-- 未读角标：免打扰会话只显示灰点 -->
-                  <span
-                    v-if="chat.unreadByFriend(friend.id) && !friend.muted"
-                    class="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] leading-none text-white ring-2 ring-surface"
-                  >
-                    {{
-                      chat.unreadByFriend(friend.id) > 99 ? '99+' : chat.unreadByFriend(friend.id)
-                    }}
-                  </span>
-                  <span
-                    v-else-if="chat.unreadByFriend(friend.id)"
-                    class="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-ink-300 ring-2 ring-surface"
+            <span class="min-w-0 flex-1">
+              <span class="flex items-center justify-between gap-2">
+                <span class="flex min-w-0 items-center gap-1 text-sm font-medium text-ink-800">
+                  <AppIcon
+                    v-if="friend.pinned"
+                    name="pin"
+                    :size="12"
+                    class="shrink-0 text-ink-300"
+                  />
+                  <span class="truncate">{{ friend.name }}</span>
+                  <AppIcon
+                    v-if="friend.muted"
+                    name="bell-off"
+                    :size="12"
+                    class="shrink-0 text-ink-300"
                   />
                 </span>
-                <span class="min-w-0 flex-1">
-                  <span class="flex items-center justify-between gap-2">
-                    <span class="flex min-w-0 items-center gap-1 text-sm font-medium text-ink-800">
-                      <AppIcon
-                        v-if="friend.pinned"
-                        name="pin"
-                        :size="12"
-                        class="shrink-0 text-ink-300"
-                      />
-                      <span class="truncate">{{ friend.name }}</span>
-                      <AppIcon
-                        v-if="friend.muted"
-                        name="bell-off"
-                        :size="12"
-                        class="shrink-0 text-ink-300"
-                      />
-                    </span>
-                    <span class="shrink-0 text-[11px] text-ink-300">{{ listTime(friend.id) }}</span>
-                  </span>
-                  <span class="mt-0.5 flex items-center gap-1 text-xs text-ink-400">
-                    <span
-                      v-if="chat.unreadByFriend(friend.id) && chat.lastMessageMentionsMe(friend.id)"
-                      class="shrink-0 rounded-full bg-accent-soft px-1.5 text-[10px] leading-4 font-medium text-accent-strong"
-                      >@我</span
-                    >
-                    <span class="min-w-0 truncate">
-                      {{ messagePreview(chat.lastMessage(friend.id)) }}
-                    </span>
-                  </span>
+                <span class="shrink-0 text-[11px] text-ink-300">{{ listTime(friend.id) }}</span>
+              </span>
+              <span class="mt-0.5 flex items-center gap-1 text-xs text-ink-400">
+                <span
+                  v-if="chat.unreadByFriend(friend.id) && chat.lastMessageMentionsMe(friend.id)"
+                  class="shrink-0 rounded-full bg-accent-soft px-1.5 text-[10px] leading-4 font-medium text-accent-strong"
+                  >@我</span
+                >
+                <span class="min-w-0 truncate">
+                  {{ messagePreview(chat.lastMessage(friend.id)) }}
                 </span>
-              </button>
-            </li>
+              </span>
+            </span>
+          </button>
+        </li>
 
-            <li v-if="!filteredFriends.length" class="px-4 py-10 text-center text-xs text-ink-400">
-              {{ friendKeyword ? '没有匹配的好友' : '还没有好友，点右上角添加' }}
-            </li>
-          </ul>
+        <li v-if="!filteredFriends.length" class="px-4 py-10 text-center text-xs text-ink-400">
+          {{ friendKeyword ? '没有匹配的好友' : '还没有好友，点右上角添加' }}
+        </li>
+      </ul>
 
-          <p class="border-t border-line px-4 py-2.5 text-[11px] text-ink-400">
-            消息仅你和好友可见 · 悄悄话放心说
-          </p>
-        </aside>
+      <p class="border-t border-line px-4 py-2.5 text-[11px] text-ink-400">
+        消息仅你和好友可见 · 悄悄话放心说
+      </p>
+    </aside>
 
-        <!-- 会话面板 -->
-        <div class="flex min-w-0 flex-1 flex-col" :class="showChat ? 'flex' : 'hidden md:flex'">
-          <!-- 会话头部：含返回、资料入口与会话操作 -->
-          <div class="flex items-center gap-2 border-b border-line bg-surface px-3 py-2.5 md:px-4">
-            <button
-              type="button"
-              class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-xl text-ink-500 transition hover:bg-canvas md:hidden"
-              aria-label="返回会话列表"
-              @click="showChat = false"
+    <!-- 会话面板 -->
+    <div class="flex min-w-0 flex-1 flex-col" :class="showChat ? 'flex' : 'hidden md:flex'">
+      <!-- 会话头部：含返回、资料入口与会话操作 -->
+      <div class="flex items-center gap-2 border-b border-line bg-surface px-3 py-2.5 md:px-4">
+        <button
+          type="button"
+          class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-xl text-ink-500 transition hover:bg-canvas md:hidden"
+          aria-label="返回会话列表"
+          @click="showChat = false"
+        >
+          ‹
+        </button>
+        <button
+          type="button"
+          class="group flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-1.5 py-1 text-left transition hover:bg-canvas disabled:cursor-default disabled:hover:bg-transparent"
+          :disabled="!chat.activeFriend"
+          @click="openFriendProfile"
+        >
+          <span
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-sm font-medium text-ink-600"
+          >
+            {{ (chat.activeFriend?.name ?? '？').slice(0, 1) }}
+          </span>
+          <span class="min-w-0">
+            <span
+              class="block truncate text-sm font-semibold text-ink-800 group-hover:text-accent-strong"
             >
-              ‹
-            </button>
+              {{ chat.activeFriend?.name ?? '选择一个好友' }}
+            </span>
+            <span
+              v-if="typingActive"
+              class="flex items-center gap-1 text-[11px] text-accent-strong"
+            >
+              对方正在输入
+              <span class="typing-dot"></span>
+              <span class="typing-dot"></span>
+              <span class="typing-dot"></span>
+            </span>
+            <span v-else class="block truncate text-[11px] text-ink-400">
+              {{ chat.activeFriend ? '消息仅你们可见 · 点击查看资料' : '从左侧选择好友开始聊天' }}
+            </span>
+          </span>
+        </button>
+
+        <!-- 会话操作：搜索 / 拍一拍 / 置顶免打扰 -->
+        <div v-if="chat.activeFriend" class="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900"
+            title="搜索聊天记录"
+            aria-label="搜索聊天记录"
+            @click="openSearch"
+          >
+            <el-icon :size="16"><Search /></el-icon>
+          </button>
+          <button
+            type="button"
+            class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900"
+            title="拍一拍"
+            aria-label="拍一拍"
+            @click="nudgeActive"
+          >
+            <AppIcon name="wave" :size="16" />
+          </button>
+          <el-dropdown trigger="click" @command="onFriendCommand">
             <button
               type="button"
-              class="group flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-1.5 py-1 text-left transition hover:bg-canvas disabled:cursor-default disabled:hover:bg-transparent"
-              :disabled="!chat.activeFriend"
-              @click="openFriendProfile"
+              class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900"
+              title="更多操作"
+              aria-label="更多操作"
+            >
+              <el-icon :size="16"><MoreFilled /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="pin">
+                  {{ chat.activeFriend.pinned ? '取消置顶' : '置顶会话' }}
+                </el-dropdown-item>
+                <el-dropdown-item command="mute">
+                  {{ chat.activeFriend.muted ? '取消免打扰' : '消息免打扰' }}
+                </el-dropdown-item>
+                <el-dropdown-item command="delete" divided>删除好友</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </div>
+
+      <!-- 消息区：瓷灰底 + 日期胶囊 + 气泡流（min-h-0 防止内容把输入区挤出容器） -->
+      <div class="relative min-h-0 min-w-0 flex-1">
+        <div
+          ref="messageListRef"
+          class="h-full space-y-3 overflow-y-auto px-4 py-4"
+          @scroll.passive="onMessageScroll"
+        >
+          <!-- 未选择好友 -->
+          <div
+            v-if="!chat.activeFriend"
+            class="flex h-full flex-col items-center justify-center gap-3 text-center"
+          >
+            <span
+              class="flex h-14 w-14 items-center justify-center rounded-full border border-line bg-surface text-ink-300"
+            >
+              <el-icon :size="24"><ChatDotRound /></el-icon>
+            </span>
+            <p class="text-sm text-ink-500">选择一个好友，开始聊天</p>
+          </div>
+
+          <template v-else>
+            <!-- 空会话：快捷祝福一键填入 -->
+            <div
+              v-if="!chat.activeMessages.length"
+              class="flex h-full flex-col items-center justify-center gap-3 pb-4 text-center"
             >
               <span
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-sm font-medium text-ink-600"
+                class="flex h-14 w-14 items-center justify-center rounded-full border border-line bg-surface text-ink-300"
+              >
+                <el-icon :size="24"><ChatLineSquare /></el-icon>
+              </span>
+              <p class="text-sm text-ink-500">还没有消息，发个祝福开启对话吧</p>
+              <div class="flex max-w-80 flex-wrap justify-center gap-2">
+                <button
+                  v-for="phrase in QUICK_PHRASES"
+                  :key="phrase"
+                  type="button"
+                  class="cursor-pointer rounded-full bg-surface px-3 py-1.5 text-xs text-ink-600 ring-1 ring-line transition hover:bg-canvas hover:text-accent-strong hover:ring-accent/40"
+                  @click="appendPhrase(phrase)"
+                >
+                  {{ phrase }}
+                </button>
+              </div>
+            </div>
+
+            <template v-for="group in messageGroups" :key="group.date">
+              <!-- 日期分隔胶囊 -->
+              <div class="flex justify-center pt-1">
+                <span
+                  class="rounded-full border border-line bg-surface px-3 py-1 text-[11px] text-ink-400"
+                >
+                  {{ dateLabel(group.date) }}
+                </span>
+              </div>
+
+              <div
+                v-for="message in group.messages"
+                :key="message.id"
+                :data-mid="message.id"
+                class="group flex scroll-mt-4 items-start gap-2.5 rounded-2xl px-1 py-0.5 transition"
+                :class="[
+                  chat.isMine(message) ? 'flex-row-reverse' : 'flex-row',
+                  highlightId === message.id ? 'bg-accent-soft/50 ring-1 ring-accent/25' : '',
+                ]"
+                @click="activeMessageId = activeMessageId === message.id ? null : message.id"
+              >
+                <el-avatar
+                  :size="30"
+                  :src="chat.isMine(message) ? user.profile.avatar || undefined : undefined"
+                  :alt="chat.isMine(message) ? '我' : chat.activeFriend.name"
+                  :class="chat.isMine(message) ? 'avatar-mine shrink-0' : 'avatar-peer shrink-0'"
+                >
+                  {{ chat.isMine(message) ? myInitial : chat.activeFriend.name.slice(0, 1) }}
+                </el-avatar>
+                <div
+                  class="max-w-3/4"
+                  :class="chat.isMine(message) ? 'items-end text-right' : 'items-start'"
+                >
+                  <!-- 快捷操作：悬停或点击消息时显示；已撤回消息无任何操作 -->
+                  <div
+                    v-if="!message.revoked"
+                    class="mb-1 flex flex-wrap items-center gap-0.5 transition-opacity"
+                    :class="[
+                      chat.isMine(message) ? 'justify-end' : 'justify-start',
+                      activeMessageId === message.id
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover:opacity-100',
+                    ]"
+                  >
+                    <div
+                      class="flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 shadow-sm"
+                    >
+                      <button
+                        v-for="emoji in REACTION_EMOJIS"
+                        :key="emoji"
+                        type="button"
+                        class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-sm leading-none transition hover:scale-110 hover:bg-canvas"
+                        :title="`回应 ${emoji}`"
+                        @click.stop="toggleReaction(message, emoji)"
+                      >
+                        {{ emoji }}
+                      </button>
+                      <span class="mx-0.5 h-3.5 w-px bg-line"></span>
+                      <button
+                        v-if="!message.revoked"
+                        type="button"
+                        class="cursor-pointer rounded-full px-1.5 text-[11px] leading-5 text-ink-500 transition hover:text-accent-strong"
+                        @click.stop="startReply(message)"
+                      >
+                        回复
+                      </button>
+                      <button
+                        v-if="canRevoke(message)"
+                        type="button"
+                        class="cursor-pointer rounded-full px-1.5 text-[11px] leading-5 text-ink-500 transition hover:text-accent-strong"
+                        @click.stop="revoke(message)"
+                      >
+                        撤回
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- 已撤回：占位提示 -->
+                  <div
+                    v-if="message.revoked"
+                    class="inline-block rounded-full border border-line bg-surface px-3 py-1.5 text-xs text-ink-400"
+                  >
+                    <span class="italic">消息已撤回</span>
+                  </div>
+
+                  <!-- 贴纸：放大展示，双击回应；引用摘要放在表情上方 -->
+                  <template v-else-if="message.kind === 'sticker'">
+                    <button
+                      v-if="message.replyTo"
+                      type="button"
+                      class="mb-1 block w-full cursor-pointer rounded-lg border-l-2 border-ink-300 bg-canvas px-2 py-1 text-left text-[11px] text-ink-500 transition hover:opacity-80"
+                      @click.stop="scrollToMessage(message.replyTo.id)"
+                    >
+                      <span class="mr-1 font-medium">
+                        {{
+                          message.replyTo.senderId === user.serverUser?.id
+                            ? '我'
+                            : chat.activeFriend?.name
+                        }}
+                      </span>
+                      <span class="line-clamp-2">{{ replyPreviewText(message.replyTo) }}</span>
+                    </button>
+                    <div
+                      class="sticker-emoji text-5xl leading-none"
+                      title="双击回应 ❤️"
+                      @dblclick.stop="toggleReaction(message, '❤️')"
+                    >
+                      {{ message.content }}
+                    </div>
+                  </template>
+
+                  <!-- 文本 / 图片气泡 -->
+                  <div
+                    v-else
+                    class="rounded-2xl text-sm wrap-break-word whitespace-pre-wrap"
+                    :class="[
+                      chat.isMine(message)
+                        ? 'rounded-br-md bg-ink-800 text-white'
+                        : 'rounded-bl-md border border-line bg-surface text-ink-800',
+                      message.kind === 'image' ? 'p-1.5' : 'px-3.5 py-2.5',
+                    ]"
+                    title="双击回应 ❤️"
+                    @dblclick.stop="toggleReaction(message, '❤️')"
+                  >
+                    <!-- 引用摘要：点击定位到原消息 -->
+                    <button
+                      v-if="message.replyTo"
+                      type="button"
+                      class="mb-1.5 block w-full cursor-pointer rounded-lg border-l-2 px-2 py-1 text-left text-[11px] transition hover:opacity-80"
+                      :class="
+                        chat.isMine(message)
+                          ? 'border-white/25 bg-white/10 text-white/85'
+                          : 'border-ink-300 bg-canvas text-ink-500'
+                      "
+                      @click.stop="scrollToMessage(message.replyTo.id)"
+                    >
+                      <span class="mr-1 font-medium">
+                        {{
+                          message.replyTo.senderId === user.serverUser?.id
+                            ? '我'
+                            : chat.activeFriend?.name
+                        }}
+                      </span>
+                      <span class="line-clamp-2">{{ replyPreviewText(message.replyTo) }}</span>
+                    </button>
+
+                    <!-- 图片消息：附带的文字说明显示在图片下方 -->
+                    <template v-if="message.kind === 'image' && message.imageUrl">
+                      <el-image
+                        :src="message.imageUrl"
+                        :preview-src-list="[message.imageUrl]"
+                        fit="cover"
+                        preview-teleported
+                        class="max-h-60 max-w-60 rounded-xl"
+                      />
+                      <span
+                        v-if="message.content"
+                        class="block px-2 pt-1 text-left text-sm wrap-break-word whitespace-pre-wrap"
+                      >
+                        <span
+                          v-for="(part, index) in contentParts(message.content)"
+                          :key="index"
+                          :class="
+                            part.mention
+                              ? chat.isMine(message)
+                                ? 'font-semibold text-red-200'
+                                : 'font-semibold text-accent-strong'
+                              : ''
+                          "
+                          >{{ part.text }}</span
+                        >
+                      </span>
+                    </template>
+                    <!-- 文本消息：@ 昵称高亮 -->
+                    <span v-else-if="message.kind === 'text'">
+                      <span
+                        v-for="(part, index) in contentParts(message.content)"
+                        :key="index"
+                        :class="
+                          part.mention
+                            ? chat.isMine(message)
+                              ? 'font-semibold text-red-200'
+                              : 'font-semibold text-accent-strong'
+                            : ''
+                        "
+                        >{{ part.text }}</span
+                      >
+                    </span>
+                    <span v-else class="text-xs opacity-70">[图片]</span>
+                  </div>
+
+                  <!-- 表情回应：点击已回应可取消；已撤回消息不再展示回应入口 -->
+                  <div
+                    v-if="!message.revoked"
+                    class="mt-1 flex flex-wrap items-center gap-1"
+                    :class="chat.isMine(message) ? 'justify-end' : 'justify-start'"
+                  >
+                    <button
+                      v-for="reaction in message.reactions ?? []"
+                      :key="reaction.emoji"
+                      type="button"
+                      class="reaction-chip flex cursor-pointer items-center gap-0.5 rounded-full border bg-surface px-2 py-0.5 text-[11px] transition"
+                      :class="
+                        reaction.mine
+                          ? 'border-accent text-accent-strong'
+                          : 'border-line text-ink-500'
+                      "
+                      :title="reaction.mine ? '取消回应' : '回应'"
+                      @click.stop="toggleReaction(message, reaction.emoji)"
+                    >
+                      <span>{{ reaction.emoji }}</span>
+                      <span v-if="reaction.count">{{ reaction.count }}</span>
+                    </button>
+                    <el-popover placement="top" trigger="click" :width="140">
+                      <template #reference>
+                        <button
+                          type="button"
+                          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-xs text-ink-400 transition hover:text-ink-700"
+                          title="添加回应"
+                        >
+                          ＋
+                        </button>
+                      </template>
+                      <div class="flex justify-around">
+                        <button
+                          v-for="emoji in REACTION_EMOJIS"
+                          :key="emoji"
+                          type="button"
+                          class="cursor-pointer text-lg transition hover:scale-110"
+                          @click="toggleReaction(message, emoji)"
+                        >
+                          {{ emoji }}
+                        </button>
+                      </div>
+                    </el-popover>
+                  </div>
+
+                  <!-- 时间 / @我 / 已读回执 -->
+                  <div
+                    class="mt-1 flex items-center gap-1.5 text-[11px] text-ink-400"
+                    :class="chat.isMine(message) ? 'justify-end' : 'justify-start'"
+                  >
+                    <span
+                      v-if="mentionedMe(message) && !message.revoked"
+                      class="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent-strong"
+                    >
+                      @我
+                    </span>
+                    <span>{{ message.time }}</span>
+                    <template v-if="chat.isMine(message) && !message.revoked">
+                      <span v-if="message.read" class="font-medium text-accent-strong">已读</span>
+                      <span v-else class="text-ink-300">未读</span>
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <!-- 正在输入气泡：跟随在消息流末尾 -->
+            <div v-if="typingActive" class="flex items-end gap-2.5 px-1 pb-1">
+              <span
+                class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-xs font-medium text-ink-600"
               >
                 {{ (chat.activeFriend?.name ?? '？').slice(0, 1) }}
               </span>
-              <span class="min-w-0">
-                <span
-                  class="block truncate text-sm font-semibold text-ink-800 group-hover:text-accent-strong"
-                >
-                  {{ chat.activeFriend?.name ?? '选择一个好友' }}
-                </span>
-                <span
-                  v-if="typingActive"
-                  class="flex items-center gap-1 text-[11px] text-accent-strong"
-                >
-                  对方正在输入
-                  <span class="typing-dot"></span>
-                  <span class="typing-dot"></span>
-                  <span class="typing-dot"></span>
-                </span>
-                <span v-else class="block truncate text-[11px] text-ink-400">
-                  {{
-                    chat.activeFriend ? '消息仅你们可见 · 点击查看资料' : '从左侧选择好友开始聊天'
-                  }}
-                </span>
-              </span>
-            </button>
-
-            <!-- 会话操作：搜索 / 拍一拍 / 置顶免打扰 -->
-            <div v-if="chat.activeFriend" class="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900"
-                title="搜索聊天记录"
-                aria-label="搜索聊天记录"
-                @click="openSearch"
-              >
-                <el-icon :size="16"><Search /></el-icon>
-              </button>
-              <button
-                type="button"
-                class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900"
-                title="拍一拍"
-                aria-label="拍一拍"
-                @click="nudgeActive"
-              >
-                <AppIcon name="wave" :size="16" />
-              </button>
-              <el-dropdown trigger="click" @command="onFriendCommand">
-                <button
-                  type="button"
-                  class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900"
-                  title="更多操作"
-                  aria-label="更多操作"
-                >
-                  <el-icon :size="16"><MoreFilled /></el-icon>
-                </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="pin">
-                      {{ chat.activeFriend.pinned ? '取消置顶' : '置顶会话' }}
-                    </el-dropdown-item>
-                    <el-dropdown-item command="mute">
-                      {{ chat.activeFriend.muted ? '取消免打扰' : '消息免打扰' }}
-                    </el-dropdown-item>
-                    <el-dropdown-item command="delete" divided>删除好友</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </div>
-          </div>
-
-          <!-- 消息区：瓷灰底 + 日期胶囊 + 气泡流（min-h-0 防止内容把输入区挤出容器） -->
-          <div class="relative min-h-0 min-w-0 flex-1">
-            <div
-              ref="messageListRef"
-              class="h-full space-y-3 overflow-y-auto px-4 py-4"
-              @scroll.passive="onMessageScroll"
-            >
-              <!-- 未选择好友 -->
               <div
-                v-if="!chat.activeFriend"
-                class="flex h-full flex-col items-center justify-center gap-3 text-center"
+                class="flex items-center gap-1 rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-3"
               >
-                <span
-                  class="flex h-14 w-14 items-center justify-center rounded-full border border-line bg-surface text-ink-300"
-                >
-                  <el-icon :size="24"><ChatDotRound /></el-icon>
-                </span>
-                <p class="text-sm text-ink-500">选择一个好友，开始聊天</p>
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
               </div>
-
-              <template v-else>
-                <!-- 空会话：快捷祝福一键填入 -->
-                <div
-                  v-if="!chat.activeMessages.length"
-                  class="flex h-full flex-col items-center justify-center gap-3 pb-4 text-center"
-                >
-                  <span
-                    class="flex h-14 w-14 items-center justify-center rounded-full border border-line bg-surface text-ink-300"
-                  >
-                    <el-icon :size="24"><ChatLineSquare /></el-icon>
-                  </span>
-                  <p class="text-sm text-ink-500">还没有消息，发个祝福开启对话吧</p>
-                  <div class="flex max-w-80 flex-wrap justify-center gap-2">
-                    <button
-                      v-for="phrase in QUICK_PHRASES"
-                      :key="phrase"
-                      type="button"
-                      class="cursor-pointer rounded-full bg-surface px-3 py-1.5 text-xs text-ink-600 ring-1 ring-line transition hover:bg-canvas hover:text-accent-strong hover:ring-accent/40"
-                      @click="appendPhrase(phrase)"
-                    >
-                      {{ phrase }}
-                    </button>
-                  </div>
-                </div>
-
-                <template v-for="group in messageGroups" :key="group.date">
-                  <!-- 日期分隔胶囊 -->
-                  <div class="flex justify-center pt-1">
-                    <span
-                      class="rounded-full border border-line bg-surface px-3 py-1 text-[11px] text-ink-400"
-                    >
-                      {{ dateLabel(group.date) }}
-                    </span>
-                  </div>
-
-                  <div
-                    v-for="message in group.messages"
-                    :key="message.id"
-                    :data-mid="message.id"
-                    class="group flex scroll-mt-4 items-start gap-2.5 rounded-2xl px-1 py-0.5 transition"
-                    :class="[
-                      chat.isMine(message) ? 'flex-row-reverse' : 'flex-row',
-                      highlightId === message.id ? 'bg-accent-soft/50 ring-1 ring-accent/25' : '',
-                    ]"
-                    @click="activeMessageId = activeMessageId === message.id ? null : message.id"
-                  >
-                    <el-avatar
-                      :size="30"
-                      :src="chat.isMine(message) ? user.profile.avatar || undefined : undefined"
-                      :alt="chat.isMine(message) ? '我' : chat.activeFriend.name"
-                      :class="
-                        chat.isMine(message) ? 'avatar-mine shrink-0' : 'avatar-peer shrink-0'
-                      "
-                    >
-                      {{ chat.isMine(message) ? myInitial : chat.activeFriend.name.slice(0, 1) }}
-                    </el-avatar>
-                    <div
-                      class="max-w-3/4"
-                      :class="chat.isMine(message) ? 'items-end text-right' : 'items-start'"
-                    >
-                      <!-- 快捷操作：悬停或点击消息时显示；已撤回消息无任何操作 -->
-                      <div
-                        v-if="!message.revoked"
-                        class="mb-1 flex flex-wrap items-center gap-0.5 transition-opacity"
-                        :class="[
-                          chat.isMine(message) ? 'justify-end' : 'justify-start',
-                          activeMessageId === message.id
-                            ? 'opacity-100'
-                            : 'opacity-0 group-hover:opacity-100',
-                        ]"
-                      >
-                        <div
-                          class="flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 shadow-sm"
-                        >
-                          <button
-                            v-for="emoji in REACTION_EMOJIS"
-                            :key="emoji"
-                            type="button"
-                            class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-sm leading-none transition hover:scale-110 hover:bg-canvas"
-                            :title="`回应 ${emoji}`"
-                            @click.stop="toggleReaction(message, emoji)"
-                          >
-                            {{ emoji }}
-                          </button>
-                          <span class="mx-0.5 h-3.5 w-px bg-line"></span>
-                          <button
-                            v-if="!message.revoked"
-                            type="button"
-                            class="cursor-pointer rounded-full px-1.5 text-[11px] leading-5 text-ink-500 transition hover:text-accent-strong"
-                            @click.stop="startReply(message)"
-                          >
-                            回复
-                          </button>
-                          <button
-                            v-if="canRevoke(message)"
-                            type="button"
-                            class="cursor-pointer rounded-full px-1.5 text-[11px] leading-5 text-ink-500 transition hover:text-accent-strong"
-                            @click.stop="revoke(message)"
-                          >
-                            撤回
-                          </button>
-                        </div>
-                      </div>
-
-                      <!-- 已撤回：占位提示 -->
-                      <div
-                        v-if="message.revoked"
-                        class="inline-block rounded-full border border-line bg-surface px-3 py-1.5 text-xs text-ink-400"
-                      >
-                        <span class="italic">消息已撤回</span>
-                      </div>
-
-                      <!-- 贴纸：放大展示，双击回应；引用摘要放在表情上方 -->
-                      <template v-else-if="message.kind === 'sticker'">
-                        <button
-                          v-if="message.replyTo"
-                          type="button"
-                          class="mb-1 block w-full cursor-pointer rounded-lg border-l-2 border-ink-300 bg-canvas px-2 py-1 text-left text-[11px] text-ink-500 transition hover:opacity-80"
-                          @click.stop="scrollToMessage(message.replyTo.id)"
-                        >
-                          <span class="mr-1 font-medium">
-                            {{
-                              message.replyTo.senderId === user.serverUser?.id
-                                ? '我'
-                                : chat.activeFriend?.name
-                            }}
-                          </span>
-                          <span class="line-clamp-2">{{ replyPreviewText(message.replyTo) }}</span>
-                        </button>
-                        <div
-                          class="sticker-emoji text-5xl leading-none"
-                          title="双击回应 ❤️"
-                          @dblclick.stop="toggleReaction(message, '❤️')"
-                        >
-                          {{ message.content }}
-                        </div>
-                      </template>
-
-                      <!-- 文本 / 图片气泡 -->
-                      <div
-                        v-else
-                        class="rounded-2xl text-sm wrap-break-word whitespace-pre-wrap"
-                        :class="[
-                          chat.isMine(message)
-                            ? 'rounded-br-md bg-ink-800 text-white'
-                            : 'rounded-bl-md border border-line bg-surface text-ink-800',
-                          message.kind === 'image' ? 'p-1.5' : 'px-3.5 py-2.5',
-                        ]"
-                        title="双击回应 ❤️"
-                        @dblclick.stop="toggleReaction(message, '❤️')"
-                      >
-                        <!-- 引用摘要：点击定位到原消息 -->
-                        <button
-                          v-if="message.replyTo"
-                          type="button"
-                          class="mb-1.5 block w-full cursor-pointer rounded-lg border-l-2 px-2 py-1 text-left text-[11px] transition hover:opacity-80"
-                          :class="
-                            chat.isMine(message)
-                              ? 'border-white/25 bg-white/10 text-white/85'
-                              : 'border-ink-300 bg-canvas text-ink-500'
-                          "
-                          @click.stop="scrollToMessage(message.replyTo.id)"
-                        >
-                          <span class="mr-1 font-medium">
-                            {{
-                              message.replyTo.senderId === user.serverUser?.id
-                                ? '我'
-                                : chat.activeFriend?.name
-                            }}
-                          </span>
-                          <span class="line-clamp-2">{{ replyPreviewText(message.replyTo) }}</span>
-                        </button>
-
-                        <!-- 图片消息：附带的文字说明显示在图片下方 -->
-                        <template v-if="message.kind === 'image' && message.imageUrl">
-                          <el-image
-                            :src="message.imageUrl"
-                            :preview-src-list="[message.imageUrl]"
-                            fit="cover"
-                            preview-teleported
-                            class="max-h-60 max-w-60 rounded-xl"
-                          />
-                          <span
-                            v-if="message.content"
-                            class="block px-2 pt-1 text-left text-sm wrap-break-word whitespace-pre-wrap"
-                          >
-                            <span
-                              v-for="(part, index) in contentParts(message.content)"
-                              :key="index"
-                              :class="
-                                part.mention
-                                  ? chat.isMine(message)
-                                    ? 'font-semibold text-red-200'
-                                    : 'font-semibold text-accent-strong'
-                                  : ''
-                              "
-                              >{{ part.text }}</span
-                            >
-                          </span>
-                        </template>
-                        <!-- 文本消息：@ 昵称高亮 -->
-                        <span v-else-if="message.kind === 'text'">
-                          <span
-                            v-for="(part, index) in contentParts(message.content)"
-                            :key="index"
-                            :class="
-                              part.mention
-                                ? chat.isMine(message)
-                                  ? 'font-semibold text-red-200'
-                                  : 'font-semibold text-accent-strong'
-                                : ''
-                            "
-                            >{{ part.text }}</span
-                          >
-                        </span>
-                        <span v-else class="text-xs opacity-70">[图片]</span>
-                      </div>
-
-                      <!-- 表情回应：点击已回应可取消；已撤回消息不再展示回应入口 -->
-                      <div
-                        v-if="!message.revoked"
-                        class="mt-1 flex flex-wrap items-center gap-1"
-                        :class="chat.isMine(message) ? 'justify-end' : 'justify-start'"
-                      >
-                        <button
-                          v-for="reaction in message.reactions ?? []"
-                          :key="reaction.emoji"
-                          type="button"
-                          class="reaction-chip flex cursor-pointer items-center gap-0.5 rounded-full border bg-surface px-2 py-0.5 text-[11px] transition"
-                          :class="
-                            reaction.mine
-                              ? 'border-accent text-accent-strong'
-                              : 'border-line text-ink-500'
-                          "
-                          :title="reaction.mine ? '取消回应' : '回应'"
-                          @click.stop="toggleReaction(message, reaction.emoji)"
-                        >
-                          <span>{{ reaction.emoji }}</span>
-                          <span v-if="reaction.count">{{ reaction.count }}</span>
-                        </button>
-                        <el-popover placement="top" trigger="click" :width="140">
-                          <template #reference>
-                            <button
-                              type="button"
-                              class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-xs text-ink-400 transition hover:text-ink-700"
-                              title="添加回应"
-                            >
-                              ＋
-                            </button>
-                          </template>
-                          <div class="flex justify-around">
-                            <button
-                              v-for="emoji in REACTION_EMOJIS"
-                              :key="emoji"
-                              type="button"
-                              class="cursor-pointer text-lg transition hover:scale-110"
-                              @click="toggleReaction(message, emoji)"
-                            >
-                              {{ emoji }}
-                            </button>
-                          </div>
-                        </el-popover>
-                      </div>
-
-                      <!-- 时间 / @我 / 已读回执 -->
-                      <div
-                        class="mt-1 flex items-center gap-1.5 text-[11px] text-ink-400"
-                        :class="chat.isMine(message) ? 'justify-end' : 'justify-start'"
-                      >
-                        <span
-                          v-if="mentionedMe(message) && !message.revoked"
-                          class="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent-strong"
-                        >
-                          @我
-                        </span>
-                        <span>{{ message.time }}</span>
-                        <template v-if="chat.isMine(message) && !message.revoked">
-                          <span v-if="message.read" class="font-medium text-accent-strong">已读</span>
-                          <span v-else class="text-ink-300">未读</span>
-                        </template>
-                      </div>
-                    </div>
-                  </div>
-                </template>
-
-                <!-- 正在输入气泡：跟随在消息流末尾 -->
-                <div v-if="typingActive" class="flex items-end gap-2.5 px-1 pb-1">
-                  <span
-                    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-xs font-medium text-ink-600"
-                  >
-                    {{ (chat.activeFriend?.name ?? '？').slice(0, 1) }}
-                  </span>
-                  <div
-                    class="flex items-center gap-1 rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-3"
-                  >
-                    <span class="typing-dot"></span>
-                    <span class="typing-dot"></span>
-                    <span class="typing-dot"></span>
-                  </div>
-                </div>
-              </template>
             </div>
+          </template>
+        </div>
 
-            <!-- 拍一拍气泡：纯前端动效，不落库 -->
-            <div
-              v-if="chat.nudge"
-              class="nudge-bubble pointer-events-none absolute top-3 left-1/2 z-10 rounded-full bg-accent px-4 py-1.5 text-xs text-white shadow-lg"
-            >
-              {{ nudgeText }}
-            </div>
+        <!-- 拍一拍气泡：纯前端动效，不落库 -->
+        <div
+          v-if="chat.nudge"
+          class="nudge-bubble pointer-events-none absolute top-3 left-1/2 z-10 rounded-full bg-accent px-4 py-1.5 text-xs text-white shadow-lg"
+        >
+          {{ nudgeText }}
+        </div>
 
-            <!-- 回到最新：回看历史时出现 -->
+        <!-- 回到最新：回看历史时出现 -->
+        <button
+          v-show="showScrollFab"
+          type="button"
+          class="absolute right-4 bottom-4 z-10 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-ink-500 shadow-lg transition hover:text-accent-strong hover:shadow-xl"
+          title="回到最新消息"
+          aria-label="回到最新消息"
+          @click="scrollToBottom"
+        >
+          <el-icon :size="16"><ArrowDown /></el-icon>
+        </button>
+      </div>
+
+      <!-- 输入区：实底底座，支持表情、@、图片、贴纸、引用与按好友保留草稿 -->
+      <div class="border-t border-line bg-surface px-3 py-2.5 md:px-4">
+        <!-- 引用预览 -->
+        <div
+          v-if="replyTarget"
+          class="mb-2 flex items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-1.5 text-xs text-ink-600"
+        >
+          <span class="shrink-0 font-medium text-accent-strong">
+            回复 {{ chat.isMine(replyTarget) ? '我' : chat.activeFriend?.name }}
+          </span>
+          <span class="min-w-0 flex-1 truncate">{{ messagePreview(replyTarget) }}</span>
+          <button
+            type="button"
+            class="shrink-0 cursor-pointer px-1 text-ink-400 transition hover:text-ink-700"
+            title="取消引用"
+            @click="cancelReply"
+          >
+            ×
+          </button>
+        </div>
+
+        <div
+          class="composer-box rounded-xl border border-line bg-canvas p-1.5 transition focus-within:border-accent/40 focus-within:bg-surface"
+        >
+          <el-input
+            ref="composerRef"
+            v-model="draft"
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 4 }"
+            resize="none"
+            maxlength="500"
+            placeholder="说点什么… Enter 发送，Shift+Enter 换行"
+            :disabled="!chat.activeFriend"
+            @input="chat.notifyTyping()"
+            @keydown.enter="handleEnter"
+          />
+          <div class="flex items-center gap-0.5 px-1 pt-1 pb-0.5">
+            <input
+              ref="imageInputRef"
+              type="file"
+              accept="image/*"
+              class="hidden"
+              @change="handleImageChange"
+            />
+            <EmojiPicker small @select="appendEmoji" />
+            <FriendMentionPicker small @select="appendEmoji" />
             <button
-              v-show="showScrollFab"
               type="button"
-              class="absolute right-4 bottom-4 z-10 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-ink-500 shadow-lg transition hover:text-accent-strong hover:shadow-xl"
-              title="回到最新消息"
-              aria-label="回到最新消息"
-              @click="scrollToBottom"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
+              :disabled="!chat.activeFriend || imageSending"
+              :title="imageSending ? '图片发送中…' : '发送图片'"
+              aria-label="发送图片"
+              @click="pickImage"
             >
-              <el-icon :size="16"><ArrowDown /></el-icon>
+              <el-icon :size="15"><Picture /></el-icon>
             </button>
-          </div>
-
-          <!-- 输入区：实底底座，支持表情、@、图片、贴纸、引用与按好友保留草稿 -->
-          <div class="border-t border-line bg-surface px-3 py-2.5 md:px-4">
-            <!-- 引用预览 -->
-            <div
-              v-if="replyTarget"
-              class="mb-2 flex items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-1.5 text-xs text-ink-600"
+            <el-popover
+              v-model:visible="stickerVisible"
+              placement="top-start"
+              trigger="click"
+              :width="240"
             >
-              <span class="shrink-0 font-medium text-accent-strong">
-                回复 {{ chat.isMine(replyTarget) ? '自己' : chat.activeFriend?.name }}
-              </span>
-              <span class="min-w-0 flex-1 truncate">{{ messagePreview(replyTarget) }}</span>
-              <button
-                type="button"
-                class="shrink-0 cursor-pointer px-1 text-ink-400 transition hover:text-ink-700"
-                title="取消引用"
-                @click="cancelReply"
-              >
-                ×
-              </button>
-            </div>
-
-            <div
-              class="composer-box rounded-xl border border-line bg-canvas p-1.5 transition focus-within:border-accent/40 focus-within:bg-surface"
-            >
-              <el-input
-                ref="composerRef"
-                v-model="draft"
-                type="textarea"
-                :autosize="{ minRows: 1, maxRows: 4 }"
-                resize="none"
-                maxlength="500"
-                placeholder="输入消息，Enter 发送，Shift+Enter 换行"
-                :disabled="!chat.activeFriend"
-                @input="chat.notifyTyping()"
-                @keydown.enter="handleEnter"
-              />
-              <div class="flex items-center gap-0.5 px-1 pt-1 pb-0.5">
-                <input
-                  ref="imageInputRef"
-                  type="file"
-                  accept="image/*"
-                  class="hidden"
-                  @change="handleImageChange"
-                />
-                <EmojiPicker small @select="appendEmoji" />
-                <FriendMentionPicker small @select="appendEmoji" />
+              <template #reference>
                 <button
                   type="button"
                   class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
-                  :disabled="!chat.activeFriend || imageSending"
-                  :title="imageSending ? '图片发送中…' : '发送图片'"
-                  aria-label="发送图片"
-                  @click="pickImage"
+                  :disabled="!chat.activeFriend"
+                  title="发送贴纸"
+                  aria-label="发送贴纸"
                 >
-                  <el-icon :size="15"><Picture /></el-icon>
+                  <AppIcon name="sticker" :size="15" />
                 </button>
-                <el-popover
-                  v-model:visible="stickerVisible"
-                  placement="top-start"
-                  trigger="click"
-                  :width="240"
+              </template>
+              <div class="grid grid-cols-4 gap-1">
+                <button
+                  v-for="sticker in STICKERS"
+                  :key="sticker"
+                  type="button"
+                  class="cursor-pointer rounded-xl p-1.5 text-2xl transition hover:bg-canvas"
+                  @click="sendSticker(sticker)"
                 >
-                  <template #reference>
-                    <button
-                      type="button"
-                      class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
-                      :disabled="!chat.activeFriend"
-                      title="发送贴纸"
-                      aria-label="发送贴纸"
-                    >
-                      <AppIcon name="sticker" :size="15" />
-                    </button>
-                  </template>
-                  <div class="grid grid-cols-4 gap-1">
-                    <button
-                      v-for="sticker in STICKERS"
-                      :key="sticker"
-                      type="button"
-                      class="cursor-pointer rounded-xl p-1.5 text-2xl transition hover:bg-canvas"
-                      @click="sendSticker(sticker)"
-                    >
-                      {{ sticker }}
-                    </button>
-                  </div>
-                </el-popover>
-                <el-popover
-                  v-model:visible="phraseVisible"
-                  placement="top-start"
-                  trigger="click"
-                  :width="220"
-                >
-                  <template #reference>
-                    <button
-                      type="button"
-                      class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
-                      :disabled="!chat.activeFriend"
-                      title="快捷祝福"
-                      aria-label="快捷祝福"
-                    >
-                      <el-icon :size="15"><MagicStick /></el-icon>
-                    </button>
-                  </template>
-                  <div class="flex flex-col gap-1">
-                    <button
-                      v-for="phrase in QUICK_PHRASES"
-                      :key="phrase"
-                      type="button"
-                      class="cursor-pointer rounded-lg px-2 py-1.5 text-left text-sm text-ink-700 transition hover:bg-canvas"
-                      @click="appendPhrase(phrase)"
-                    >
-                      {{ phrase }}
-                    </button>
-                  </div>
-                </el-popover>
-
-                <span class="ml-auto hidden text-[11px] text-ink-300 md:block">
-                  Enter 发送 · Shift+Enter 换行
-                </span>
-                <el-button
-                  type="primary"
-                  round
-                  class="ml-1"
-                  :disabled="!chat.activeFriend || !draft.trim()"
-                  @click="send"
-                >
-                  发送
-                </el-button>
+                  {{ sticker }}
+                </button>
               </div>
-            </div>
+            </el-popover>
+            <el-popover
+              v-model:visible="phraseVisible"
+              placement="top-start"
+              trigger="click"
+              :width="220"
+            >
+              <template #reference>
+                <button
+                  type="button"
+                  class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="!chat.activeFriend"
+                  title="快捷祝福"
+                  aria-label="快捷祝福"
+                >
+                  <el-icon :size="15"><MagicStick /></el-icon>
+                </button>
+              </template>
+              <div class="flex flex-col gap-1">
+                <button
+                  v-for="phrase in QUICK_PHRASES"
+                  :key="phrase"
+                  type="button"
+                  class="cursor-pointer rounded-lg px-2 py-1.5 text-left text-sm text-ink-700 transition hover:bg-canvas"
+                  @click="appendPhrase(phrase)"
+                >
+                  {{ phrase }}
+                </button>
+              </div>
+            </el-popover>
+
+            <span class="ml-auto hidden text-[11px] text-ink-300 md:block">
+              Enter 发送 · Shift+Enter 换行
+            </span>
+            <el-button
+              type="primary"
+              round
+              class="ml-1"
+              :disabled="!chat.activeFriend || !draft.trim()"
+              @click="send"
+            >
+              发送
+            </el-button>
           </div>
         </div>
-
-        <!-- 资料栏：宽屏用右栏展示好友资料，窄屏保留弹窗 -->
-        <aside
-          v-if="isWideScreen && profileRailOpen"
-          class="hidden w-72 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface xl:flex"
-          aria-label="好友资料"
-        >
-          <div class="flex items-center justify-between border-b border-line px-4 py-2.5">
-            <span class="text-sm font-medium text-ink-700">好友资料</span>
-            <button
-              type="button"
-              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-400 transition hover:bg-canvas hover:text-ink-700"
-              aria-label="关闭资料栏"
-              @click="profileRailOpen = false"
-            >
-              ×
-            </button>
-          </div>
-          <div
-            v-if="profileLoading"
-            class="flex flex-1 flex-col items-center justify-center gap-2"
-          >
-            <span class="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-accent"></span>
-            <span class="text-xs text-ink-400">加载资料中...</span>
-          </div>
-          <div
-            v-else-if="friendProfile"
-            class="flex flex-1 flex-col items-center gap-4 px-5 py-6 text-center"
-          >
-            <el-avatar
-              :size="64"
-              :src="friendProfile.avatarUrl || undefined"
-              :alt="friendProfile.name"
-            >
-              {{ friendProfile.name.slice(0, 1) }}
-            </el-avatar>
-            <div>
-              <p class="text-base font-semibold text-ink-900">{{ friendProfile.name }}</p>
-              <p class="mt-0.5 text-xs text-ink-400">账号 {{ maskedAccount }}</p>
-            </div>
-            <p class="text-sm leading-relaxed text-ink-600">
-              {{ friendProfile.signature || '这个人很神秘，还没有留下签名。' }}
-            </p>
-            <div class="grid w-full grid-cols-3 gap-2">
-              <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
-                <span class="text-lg font-bold text-accent-strong tabular-nums">{{ friendDays }}</span>
-                <span class="mt-0.5 text-[10px] text-ink-400">好友天数</span>
-              </div>
-              <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
-                <span class="text-lg font-bold text-accent-strong tabular-nums">
-                  {{ friendProfile.wishCount }}
-                </span>
-                <span class="mt-0.5 text-[10px] text-ink-400">祝福</span>
-              </div>
-              <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
-                <span class="text-lg font-bold text-accent-strong tabular-nums">
-                  {{ friendProfile.photoCount }}
-                </span>
-                <span class="mt-0.5 text-[10px] text-ink-400">照片</span>
-              </div>
-            </div>
-            <dl class="w-full space-y-2 rounded-xl bg-canvas px-4 py-3 text-left text-xs">
-              <div class="flex items-center justify-between gap-4">
-                <dt class="text-ink-400">成为好友</dt>
-                <dd class="text-ink-600">{{ formatProfileDate(friendProfile.friendSince) }}</dd>
-              </div>
-              <div class="flex items-center justify-between gap-4">
-                <dt class="text-ink-400">加入时间</dt>
-                <dd class="text-ink-600">{{ formatProfileDate(friendProfile.joinedAt) }}</dd>
-              </div>
-            </dl>
-          </div>
-        </aside>
       </div>
+    </div>
 
-    <!-- 添加好友弹窗 -->
-    <el-dialog v-model="addFriendVisible" title="添加好友" width="min(360px, 90vw)">
-      <el-input
-        v-model="newFriendName"
-        placeholder="输入对方注册账号（手机号）"
-        maxlength="11"
-        @keyup.enter="confirmAddFriend"
-      />
-      <p class="mt-2 text-xs text-ink-400">只能添加已注册的账号，对方同意后即可开始聊天</p>
-      <template #footer>
-        <el-button @click="addFriendVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmAddFriend">发送申请</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 好友资料卡 -->
-    <el-dialog v-model="profileVisible" title="个人资料" width="min(400px, 92vw)">
-      <div v-if="profileLoading" class="flex min-h-64 flex-col items-center justify-center gap-2">
-        <span
-          class="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-accent"
-        ></span>
+    <!-- 资料栏：宽屏用右栏展示好友资料，窄屏保留弹窗 -->
+    <aside
+      v-if="isWideScreen && profileRailOpen"
+      class="hidden w-72 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface xl:flex"
+      aria-label="好友资料"
+    >
+      <div class="flex items-center justify-between border-b border-line px-4 py-2.5">
+        <span class="text-sm font-medium text-ink-700">好友资料</span>
+        <button
+          type="button"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-400 transition hover:bg-canvas hover:text-ink-700"
+          aria-label="关闭资料栏"
+          @click="profileRailOpen = false"
+        >
+          ×
+        </button>
+      </div>
+      <div v-if="profileLoading" class="flex flex-1 flex-col items-center justify-center gap-2">
+        <span class="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-accent"></span>
         <span class="text-xs text-ink-400">加载资料中...</span>
       </div>
-      <template v-else-if="friendProfile">
-        <div class="h-20 rounded-xl bg-canvas"></div>
-        <div class="relative -mt-10 flex items-end gap-3 px-4">
-          <el-avatar
-            :size="72"
-            :src="friendProfile.avatarUrl || undefined"
-            :alt="friendProfile.name"
-            class="shadow-lg ring-4 ring-white"
-          >
-            {{ friendProfile.name.slice(0, 1) }}
-          </el-avatar>
-          <div class="min-w-0 pb-1">
-            <p class="truncate text-lg font-semibold text-ink-900">{{ friendProfile.name }}</p>
-            <p class="mt-0.5 text-xs text-ink-400">账号 {{ maskedAccount }}</p>
-          </div>
+      <div
+        v-else-if="friendProfile"
+        class="flex flex-1 flex-col items-center gap-4 px-5 py-6 text-center"
+      >
+        <el-avatar :size="64" :src="friendProfile.avatarUrl || undefined" :alt="friendProfile.name">
+          {{ friendProfile.name.slice(0, 1) }}
+        </el-avatar>
+        <div>
+          <p class="text-base font-semibold text-ink-900">{{ friendProfile.name }}</p>
+          <p class="mt-0.5 text-xs text-ink-400">账号 {{ maskedAccount }}</p>
         </div>
-
-        <p class="mt-3 px-1 text-sm leading-relaxed text-ink-600">
+        <p class="text-sm leading-relaxed text-ink-600">
           {{ friendProfile.signature || '这个人很神秘，还没有留下签名。' }}
         </p>
-
-        <div class="mt-5 grid grid-cols-3 gap-2">
+        <div class="grid w-full grid-cols-3 gap-2">
           <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
             <span class="text-lg font-bold text-accent-strong tabular-nums">{{ friendDays }}</span>
             <span class="mt-0.5 text-[10px] text-ink-400">好友天数</span>
@@ -1563,8 +1472,7 @@ const rejectRequest = async (request: FriendRequestDto) => {
             <span class="mt-0.5 text-[10px] text-ink-400">照片</span>
           </div>
         </div>
-
-        <dl class="mt-4 space-y-2 rounded-xl bg-canvas px-4 py-3 text-xs">
+        <dl class="w-full space-y-2 rounded-xl bg-canvas px-4 py-3 text-left text-xs">
           <div class="flex items-center justify-between gap-4">
             <dt class="text-ink-400">成为好友</dt>
             <dd class="text-ink-600">{{ formatProfileDate(friendProfile.friendSince) }}</dd>
@@ -1574,71 +1482,146 @@ const rejectRequest = async (request: FriendRequestDto) => {
             <dd class="text-ink-600">{{ formatProfileDate(friendProfile.joinedAt) }}</dd>
           </div>
         </dl>
-      </template>
-      <template #footer>
-        <el-button @click="profileVisible = false">关闭</el-button>
-      </template>
-    </el-dialog>
+      </div>
+    </aside>
+  </div>
 
-    <!-- 好友申请处理 -->
-    <el-dialog v-model="requestVisible" title="好友申请" width="min(420px, 92vw)">
-      <ul v-if="incomingRequests.length" class="space-y-3">
-        <li
-          v-for="request in incomingRequests"
-          :key="request.id"
-          class="flex items-center gap-3 rounded-xl bg-canvas px-3 py-3"
+  <!-- 添加好友弹窗 -->
+  <el-dialog v-model="addFriendVisible" title="添加好友" width="min(360px, 90vw)">
+    <el-input
+      v-model="newFriendName"
+      placeholder="输入对方注册账号（手机号）"
+      maxlength="11"
+      @keyup.enter="confirmAddFriend"
+    />
+    <p class="mt-2 text-xs text-ink-400">只能添加已注册的账号，对方同意后即可开始聊天</p>
+    <template #footer>
+      <el-button @click="addFriendVisible = false">取消</el-button>
+      <el-button type="primary" @click="confirmAddFriend">发送申请</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- 好友资料卡 -->
+  <el-dialog v-model="profileVisible" title="个人资料" width="min(400px, 92vw)">
+    <div v-if="profileLoading" class="flex min-h-64 flex-col items-center justify-center gap-2">
+      <span class="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-accent"></span>
+      <span class="text-xs text-ink-400">加载资料中...</span>
+    </div>
+    <template v-else-if="friendProfile">
+      <div class="h-20 rounded-xl bg-canvas"></div>
+      <div class="relative -mt-10 flex items-end gap-3 px-4">
+        <el-avatar
+          :size="72"
+          :src="friendProfile.avatarUrl || undefined"
+          :alt="friendProfile.name"
+          class="shadow-lg ring-4 ring-white"
         >
-          <span
-            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-sm font-medium text-ink-600"
-          >
-            {{ request.fromName.slice(0, 1) }}
-          </span>
-          <div class="min-w-0 flex-1">
-            <p class="truncate text-sm font-medium text-ink-800">{{ request.fromName }}</p>
-            <p class="text-xs text-ink-400">{{ formatRequestTime(request.time) }}</p>
-          </div>
-          <div class="flex shrink-0 gap-1">
-            <el-button size="small" type="primary" @click="acceptRequest(request)">同意</el-button>
-            <el-button size="small" @click="rejectRequest(request)">拒绝</el-button>
-          </div>
-        </li>
-      </ul>
-      <p v-else class="py-6 text-center text-sm text-ink-400">暂无好友申请</p>
-    </el-dialog>
-    <!-- 会话内搜索 -->
-    <el-dialog v-model="searchVisible" title="搜索聊天记录" width="min(480px, 92vw)">
-      <el-input
-        v-model="searchKeyword"
-        placeholder="输入关键词，回车搜索"
-        clearable
-        @keyup.enter="runSearch"
-      >
-        <template #append>
-          <el-button :loading="searchLoading" @click="runSearch">搜索</el-button>
-        </template>
-      </el-input>
+          {{ friendProfile.name.slice(0, 1) }}
+        </el-avatar>
+        <div class="min-w-0 pb-1">
+          <p class="truncate text-lg font-semibold text-ink-900">{{ friendProfile.name }}</p>
+          <p class="mt-0.5 text-xs text-ink-400">账号 {{ maskedAccount }}</p>
+        </div>
+      </div>
 
-      <div v-if="searchLoading" class="py-8 text-center text-xs text-ink-400">搜索中…</div>
-      <ul v-else-if="searchResults.length" class="mt-3 max-h-80 space-y-2 overflow-y-auto">
-        <li v-for="item in searchResults" :key="item.id">
-          <button
-            type="button"
-            class="w-full cursor-pointer rounded-xl bg-canvas px-3 py-2 text-left transition hover:bg-accent-soft/50"
-            @click="jumpToResult(item)"
-          >
-            <span class="text-[11px] text-ink-400">
-              {{ item.date }} {{ item.time }} ·
-              {{ chat.isMine(item) ? '我' : chat.activeFriend?.name }}
-            </span>
-            <p class="mt-0.5 line-clamp-2 text-sm text-ink-700">{{ item.content }}</p>
-          </button>
-        </li>
-      </ul>
-      <p v-else-if="searchKeyword.trim()" class="py-8 text-center text-xs text-ink-400">
-        没有找到相关消息
+      <p class="mt-3 px-1 text-sm leading-relaxed text-ink-600">
+        {{ friendProfile.signature || '这个人很神秘，还没有留下签名。' }}
       </p>
-      <p v-else class="py-8 text-center text-xs text-ink-400">输入关键词搜索当前会话</p>
-    </el-dialog>
+
+      <div class="mt-5 grid grid-cols-3 gap-2">
+        <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
+          <span class="text-lg font-bold text-accent-strong tabular-nums">{{ friendDays }}</span>
+          <span class="mt-0.5 text-[10px] text-ink-400">好友天数</span>
+        </div>
+        <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
+          <span class="text-lg font-bold text-accent-strong tabular-nums">
+            {{ friendProfile.wishCount }}
+          </span>
+          <span class="mt-0.5 text-[10px] text-ink-400">祝福</span>
+        </div>
+        <div class="flex flex-col items-center rounded-xl bg-canvas px-1 py-2.5">
+          <span class="text-lg font-bold text-accent-strong tabular-nums">
+            {{ friendProfile.photoCount }}
+          </span>
+          <span class="mt-0.5 text-[10px] text-ink-400">照片</span>
+        </div>
+      </div>
+
+      <dl class="mt-4 space-y-2 rounded-xl bg-canvas px-4 py-3 text-xs">
+        <div class="flex items-center justify-between gap-4">
+          <dt class="text-ink-400">成为好友</dt>
+          <dd class="text-ink-600">{{ formatProfileDate(friendProfile.friendSince) }}</dd>
+        </div>
+        <div class="flex items-center justify-between gap-4">
+          <dt class="text-ink-400">加入时间</dt>
+          <dd class="text-ink-600">{{ formatProfileDate(friendProfile.joinedAt) }}</dd>
+        </div>
+      </dl>
+    </template>
+    <template #footer>
+      <el-button @click="profileVisible = false">关闭</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- 好友申请处理 -->
+  <el-dialog v-model="requestVisible" title="好友申请" width="min(420px, 92vw)">
+    <ul v-if="incomingRequests.length" class="space-y-3">
+      <li
+        v-for="request in incomingRequests"
+        :key="request.id"
+        class="flex items-center gap-3 rounded-xl bg-canvas px-3 py-3"
+      >
+        <span
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-sm font-medium text-ink-600"
+        >
+          {{ request.fromName.slice(0, 1) }}
+        </span>
+        <div class="min-w-0 flex-1">
+          <p class="truncate text-sm font-medium text-ink-800">{{ request.fromName }}</p>
+          <p class="text-xs text-ink-400">{{ formatRequestTime(request.time) }}</p>
+        </div>
+        <div class="flex shrink-0 gap-1">
+          <el-button size="small" type="primary" @click="acceptRequest(request)">同意</el-button>
+          <el-button size="small" @click="rejectRequest(request)">拒绝</el-button>
+        </div>
+      </li>
+    </ul>
+    <p v-else class="py-6 text-center text-sm text-ink-400">暂无好友申请</p>
+  </el-dialog>
+  <!-- 会话内搜索 -->
+  <el-dialog v-model="searchVisible" title="搜索聊天记录" width="min(480px, 92vw)">
+    <el-input
+      v-model="searchKeyword"
+      placeholder="输入关键词，回车搜索"
+      clearable
+      @keyup.enter="runSearch"
+    >
+      <template #append>
+        <el-button :loading="searchLoading" @click="runSearch">搜索</el-button>
+      </template>
+    </el-input>
+
+    <div v-if="searchLoading" class="py-8 text-center text-xs text-ink-400">搜索中…</div>
+    <ul v-else-if="searchResults.length" class="mt-3 max-h-80 space-y-2 overflow-y-auto">
+      <li v-for="item in searchResults" :key="item.id">
+        <button
+          type="button"
+          class="w-full cursor-pointer rounded-xl bg-canvas px-3 py-2 text-left transition hover:bg-accent-soft/50"
+          @click="jumpToResult(item)"
+        >
+          <span class="text-[11px] text-ink-400">
+            {{ item.date }} {{ item.time }} ·
+            {{ chat.isMine(item) ? '我' : chat.activeFriend?.name }}
+          </span>
+          <p class="mt-0.5 line-clamp-2 text-sm text-ink-700">{{ item.content }}</p>
+        </button>
+      </li>
+    </ul>
+    <p v-else-if="searchKeyword.trim()" class="py-8 text-center text-xs text-ink-400">
+      没有找到相关消息
+    </p>
+    <p v-else class="py-8 text-center text-xs text-ink-400">输入关键词搜索当前会话</p>
+  </el-dialog>
 </template>
 
 <style scoped>

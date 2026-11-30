@@ -339,7 +339,7 @@ const removePhoto = async (photo: AlbumPhoto) => {
 }
 
 const downloadPhoto = async (photo: AlbumPhoto) => {
-  const name = (photo.description || '新年照片').replace(/[\\/:*?"<>|]/g, '-')
+  const name = (photo.description || '我的照片').replace(/[\\/:*?"<>|]/g, '-')
   try {
     const blob = await (await fetch(photo.url)).blob()
     const ext = blob.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png'

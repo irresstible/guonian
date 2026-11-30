@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+// 数字条独立成子组件：秒级跳动只重渲染数字，品牌与日期标签保持静态
+import CountdownUnits from '@/components/CountdownUnits.vue'
 
 const DAY = 86_400_000
 
@@ -47,7 +49,7 @@ const formatDate = (date: string) => {
   return `${value.getFullYear()} 年 ${value.getMonth() + 1} 月 ${value.getDate()} 日 ${WEEKDAYS[value.getDay()]}`
 }
 
-// 当前时间每秒刷新
+// 日期只在跨天时变化，30 秒刷新一次足够；秒级跳动由 CountdownUnits 负责
 const now = ref(Date.now())
 
 // 取正在经历的下一个春节：春节当天仍算本期，次日自动切到下一周期
@@ -57,25 +59,13 @@ const springDate = computed(
 const springAt = computed(() => toTime(springDate.value))
 const pairYear = computed(() => new Date(`${springDate.value}T00:00:00`).getFullYear())
 
-const pad = (value: number) => String(value).padStart(2, '0')
-
-const units = computed(() => {
-  const diff = Math.max(0, springAt.value - now.value)
-  return [
-    { label: '天', value: String(Math.floor(diff / DAY)) },
-    { label: '时', value: pad(Math.floor(diff / 3_600_000) % 24) },
-    { label: '分', value: pad(Math.floor(diff / 60_000) % 60) },
-    { label: '秒', value: pad(Math.floor(diff / 1_000) % 60) },
-  ]
-})
-
 let timer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
   now.value = Date.now()
   timer = setInterval(() => {
     now.value = Date.now()
-  }, 1000)
+  }, 30_000)
 })
 
 onBeforeUnmount(() => {
@@ -93,11 +83,6 @@ onBeforeUnmount(() => {
       <p class="text-sm font-medium text-ink-700">距离 {{ pairYear }} 年春节</p>
       <p class="mt-0.5 text-xs text-ink-400">{{ formatDate(springDate) }}</p>
     </div>
-    <div class="flex items-end gap-5 sm:gap-7">
-      <div v-for="unit in units" :key="unit.label" class="text-center">
-        <p class="text-2xl font-semibold text-ink-900 tabular-nums sm:text-3xl">{{ unit.value }}</p>
-        <p class="mt-1 text-xs text-ink-400">{{ unit.label }}</p>
-      </div>
-    </div>
+    <CountdownUnits :spring-at="springAt" />
   </section>
 </template>

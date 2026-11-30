@@ -8,14 +8,14 @@
           写下祝福，把温暖留在这里
         </h1>
         <p class="mt-4 max-w-xl text-[15px] leading-relaxed text-ink-600">
-          写下一句祝福，聊一句近况，留住一张照片。愿新的一年事事顺意。
+          写下一句祝福，聊一句近况，留住一张照片。日子里的温暖，都值得留在这里。
         </p>
         <div class="mt-6 flex flex-wrap gap-3">
           <RouterLink
             to="/wish"
             class="rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white no-underline transition hover:bg-accent-strong"
           >
-            写下新年祝福
+            写下祝福
           </RouterLink>
           <RouterLink
             to="/album"
@@ -25,12 +25,16 @@
           </RouterLink>
         </div>
       </div>
-      <img
-        :src="homeBg"
-        alt="首页配图"
-        class="hidden aspect-[4/3] w-full rounded-2xl border border-line object-cover lg:block"
-        fetchpriority="high"
-      />
+      <!-- 桌面专属配图：小屏不渲染源，避免 display:none 仍拉取 54KB 大图 -->
+      <picture>
+        <source media="(min-width: 1024px)" :srcset="homeBg">
+        <img
+          src="data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBwAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA="
+          alt=""
+          class="hidden aspect-[4/3] w-full rounded-2xl border border-line object-cover lg:block"
+          fetchpriority="high"
+        />
+      </picture>
     </section>
 
     <!-- 倒计时：独立信息条 -->
@@ -56,7 +60,7 @@
       </div>
     </section>
 
-    <!-- 动态区：最新祝福（2/3）+ 年味图集（1/3） -->
+    <!-- 动态区：最新祝福（2/3）+ 最新照片（1/3） -->
     <section class="mt-12 grid gap-10 pb-4 lg:grid-cols-3">
       <div class="lg:col-span-2">
         <div class="flex items-end justify-between gap-4">
@@ -106,7 +110,7 @@
       <div>
         <div class="flex items-end justify-between gap-4">
           <div>
-            <h2 class="text-lg font-semibold text-ink-900">年味图集</h2>
+            <h2 class="text-lg font-semibold text-ink-900">最新照片</h2>
             <p class="mt-1 text-sm text-ink-500">大家分享的瞬间</p>
           </div>
           <RouterLink to="/album" class="text-sm text-accent-strong no-underline hover:underline">
@@ -135,7 +139,32 @@
           </li>
         </ul>
 
-        <BannerView v-else class="mt-5" />
+        <!-- 空相册引导卡：单张精选图 + 去相册引导，替代原来的整块轮播 -->
+        <RouterLink
+          v-else
+          to="/album"
+          class="group mt-5 block overflow-hidden rounded-xl border border-line bg-surface no-underline"
+          aria-label="去相册看看，上传第一张照片"
+        >
+          <img
+            :src="albumGuide"
+            alt="示例照片"
+            width="960"
+            height="720"
+            loading="lazy"
+            decoding="async"
+            class="aspect-4/3 w-full object-cover transition duration-300 group-hover:scale-105"
+          />
+          <span class="flex items-center justify-between gap-3 bg-surface px-4 py-3">
+            <span class="min-w-0">
+              <span class="block text-sm font-medium text-ink-800">相册还在等第一张照片</span>
+              <span class="block text-xs text-ink-400">去相册上传，或看看大家的瞬间</span>
+            </span>
+            <span class="shrink-0 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-white transition group-hover:bg-accent-strong">
+              去相册
+            </span>
+          </span>
+        </RouterLink>
       </div>
     </section>
   </PageShell>
@@ -143,14 +172,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import BannerView from '@/components/BannerView.vue'
 import CountDown from '@/components/CountDown.vue'
 import PageShell from '@/components/PageShell.vue'
 import { useWishStore } from '@/stores/wish'
 import { useAlbumStore } from '@/stores/album'
 import { useChatStore } from '@/stores/chat'
-// 首页配图：Vite 处理成最终 URL 后绑定到 img
+// 首页桌面专属配图：Vite 处理成最终 URL，配合 <picture> 只在 ≥1024px 下发
 import homeBg from '@/assets/img/bg1.jpg'
+// 空相册引导卡的精选图（WebP，已压至约 73KB）
+import albumGuide from '@/assets/img/album-guide.webp'
 
 const wishStore = useWishStore()
 const album = useAlbumStore()

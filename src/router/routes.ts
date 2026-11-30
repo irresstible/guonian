@@ -29,7 +29,7 @@ export const routes: RouteRecordRaw[] = [
     name: 'album',
     component: () => import('@/views/AlbumView.vue'),
     // 相册公开浏览，未登录也能查看；上传/编辑/删除在页面内按登录状态限制
-    meta: { title: '新年相册' },
+    meta: { title: '相册' },
   },
   {
     path: '/user',

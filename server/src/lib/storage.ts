@@ -16,7 +16,10 @@ export async function getImage(env: Env, key: string | null): Promise<ArrayBuffe
 }
 
 // 删除旧图，避免 KV 里堆积孤儿对象；键不存在时 KV 也会正常返回，无需先判断
-export async function deleteImages(env: Env, keys: Array<string | null | undefined>): Promise<void> {
+export async function deleteImages(
+  env: Env,
+  keys: Array<string | null | undefined>,
+): Promise<void> {
   const valid = keys.filter((key): key is string => Boolean(key))
   await Promise.all(valid.map((key) => env.KV.delete(key)))
 }

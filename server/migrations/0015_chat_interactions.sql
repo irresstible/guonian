@@ -21,6 +21,6 @@ CREATE TABLE message_mentions (
 
 CREATE INDEX idx_message_mentions_user ON message_mentions (user_id, message_id);
 
--- 按 id 取会话最新消息：现有索引按 created_at，补上 id 维度避免回表排序
+-- 按 id 取会话最新消息：现有索引按 created_at，补上 id 维度让排序走索引
 CREATE INDEX idx_messages_pair_id ON messages (sender_id, receiver_id, id);
 CREATE INDEX idx_messages_pair_rev_id ON messages (receiver_id, sender_id, id);

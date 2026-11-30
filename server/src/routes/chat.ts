@@ -18,7 +18,7 @@ const MAX_REPLY_PREVIEW = 80
 // 可用的消息回应，与前端保持一致
 const REACTION_EMOJIS = ['❤️', '🎉', '👍', '🔥']
 // 贴纸消息：内容就是表情本身，前端放大展示
-const STICKERS = ['🎉', '🧧', '🎆', '❤️', '😂', '🥳', '🍻', '👍']
+const STICKERS = ['❤️', '😂', '🥳', '👍', '🎉', '🌸', '☕', '🌙']
 const IMAGE_TYPES: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -265,8 +265,7 @@ chat.get('/friends/:friendId/messages', requireAuth, async (c) => {
   }
 
   const sinceParam = Number(c.req.query('since'))
-  const since =
-    Number.isInteger(sinceParam) && sinceParam >= 0 ? sinceParam : null
+  const since = Number.isInteger(sinceParam) && sinceParam >= 0 ? sinceParam : null
 
   const { results } =
     since === null
@@ -330,7 +329,7 @@ chat.post('/friends/:friendId/messages', requireAuth, async (c) => {
 
   const input = await readMessageInput(c)
 
-  // 引用目标必须属于当前会话，否则视为失效引用
+  // 引用目标必须属于当前会话，否则拒绝发送
   if (input.replyToId !== null) {
     const target = await c.env.DB.prepare(
       'SELECT sender_id, receiver_id FROM messages WHERE id = ?',
@@ -369,15 +368,7 @@ chat.post('/friends/:friendId/messages', requireAuth, async (c) => {
      RETURNING id, sender_id, receiver_id, content, created_at,
                reply_to_id, revoked_at, image_key, image_mime, kind`,
   )
-    .bind(
-      userId,
-      friendId,
-      input.content,
-      input.replyToId,
-      imageKey,
-      imageMime,
-      input.kind,
-    )
+    .bind(userId, friendId, input.content, input.replyToId, imageKey, imageMime, input.kind)
     .first<MessageRow>()
 
   if (!row) {
@@ -440,7 +431,7 @@ chat.delete('/messages/:messageId', requireAuth, async (c) => {
     throw new ApiError(400, 'ALREADY_REVOKED', '消息已撤回')
   }
   if (Date.now() - new Date(message.created_at).getTime() > REVOKE_WINDOW_MS) {
-    throw new ApiError(400, 'REVOKE_EXPIRED', '超过 2 分钟的消息不能撤回')
+    throw new ApiError(400, 'REVOKE_EXPIRED', '消息发出超过 2 分钟，无法撤回')
   }
 
   await c.env.DB.prepare(
@@ -450,9 +441,7 @@ chat.delete('/messages/:messageId', requireAuth, async (c) => {
   )
     .bind(new Date().toISOString(), messageId)
     .run()
-  await c.env.DB.prepare('DELETE FROM message_reactions WHERE message_id = ?')
-    .bind(messageId)
-    .run()
+  await c.env.DB.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(messageId).run()
   await deleteImages(c.env, [message.image_key])
 
   broadcast(c, {
@@ -492,7 +481,7 @@ chat.get('/messages/:messageId/image', requireAuth, async (c) => {
   return new Response(bytes, {
     headers: {
       'content-type': row.image_mime,
-      // 会话图片只允许本人读取，不做公共缓存
+      // 仅会话双方可读取，避免进入公共缓存
       'cache-control': 'private, max-age=31536000, immutable',
     },
   })
@@ -542,8 +531,7 @@ chat.post('/messages/:messageId/reactions', requireAuth, async (c) => {
   const reactionMap = await loadReactions(c.env.DB, [messageId], userId)
   // mine 标记因人而异：分别计算会话双方的最新汇总再推送
   const otherId = message.sender_id === userId ? message.receiver_id : message.sender_id
-  const otherReactions =
-    (await loadReactions(c.env.DB, [messageId], otherId)).get(messageId) ?? []
+  const otherReactions = (await loadReactions(c.env.DB, [messageId], otherId)).get(messageId) ?? []
   broadcast(c, {
     type: 'chat',
     action: 'updated',
@@ -591,7 +579,7 @@ chat.post('/friends/:friendId/read', requireAuth, async (c) => {
     .bind(userId, friendId, lastMessageId, new Date().toISOString())
     .run()
 
-  // 已读位置推进时通知对方，用于把他的消息标记为「已读」
+  // 已读位置推进时通知对方，让对方把自己发出的消息标记为已读
   if (lastMessageId > previousId) {
     broadcast(c, {
       type: 'chat',
@@ -790,12 +778,14 @@ chat.post('/friend-requests/:id/accept', requireAuth, async (c) => {
     c.env.DB.prepare(
       `UPDATE friend_requests SET status = 'accepted', responded_at = ? WHERE id = ?`,
     ).bind(now, request.id),
-    c.env.DB.prepare(
-      'INSERT OR IGNORE INTO friendships (user_id, friend_id) VALUES (?, ?)',
-    ).bind(request.to_user_id, request.from_user_id),
-    c.env.DB.prepare(
-      'INSERT OR IGNORE INTO friendships (user_id, friend_id) VALUES (?, ?)',
-    ).bind(request.from_user_id, request.to_user_id),
+    c.env.DB.prepare('INSERT OR IGNORE INTO friendships (user_id, friend_id) VALUES (?, ?)').bind(
+      request.to_user_id,
+      request.from_user_id,
+    ),
+    c.env.DB.prepare('INSERT OR IGNORE INTO friendships (user_id, friend_id) VALUES (?, ?)').bind(
+      request.from_user_id,
+      request.to_user_id,
+    ),
   ])
 
   const friend = await c.env.DB.prepare(
@@ -973,13 +963,11 @@ async function loadReplySummaries(
 }
 
 // 对方在这个会话里读到了哪条消息
-async function loadPeerLastReadId(
-  db: D1Database,
-  userId: number,
-  peerId: number,
-): Promise<number> {
+async function loadPeerLastReadId(db: D1Database, userId: number, peerId: number): Promise<number> {
   const row = await db
-    .prepare('SELECT last_read_message_id FROM conversation_reads WHERE user_id = ? AND peer_id = ?')
+    .prepare(
+      'SELECT last_read_message_id FROM conversation_reads WHERE user_id = ? AND peer_id = ?',
+    )
     .bind(peerId, userId)
     .first<{ last_read_message_id: number }>()
   return row?.last_read_message_id ?? 0
@@ -1001,14 +989,14 @@ async function readMessageInput(c: Context<AppEnv>): Promise<MessageInput> {
     try {
       form = await c.req.formData()
     } catch {
-      throw new ApiError(400, 'VALIDATION_ERROR', '请使用 multipart/form-data 上传图片')
+      throw new ApiError(400, 'VALIDATION_ERROR', '图片上传格式不正确')
     }
 
     const replyToId = parseOptionalId(form.get('replyToId'))
     const file = form.get('image')
     if (file instanceof File && file.size > 0) {
       if (file.size > MAX_IMAGE_BYTES) {
-        throw new ApiError(400, 'VALIDATION_ERROR', '图片大小需在 2MB 以内')
+        throw new ApiError(400, 'VALIDATION_ERROR', '图片不能超过 2MB')
       }
       if (!IMAGE_TYPES[file.type]) {
         throw new ApiError(400, 'VALIDATION_ERROR', '仅支持 JPG、PNG 或 WebP 图片')
@@ -1053,7 +1041,7 @@ function toTextInput(raw: string, replyToId: number | null): MessageInput {
 
 function toStickerInput(sticker: string, replyToId: number | null): MessageInput {
   if (!STICKERS.includes(sticker)) {
-    throw new ApiError(400, 'VALIDATION_ERROR', '不支持的贴纸', { field: 'sticker' })
+    throw new ApiError(400, 'VALIDATION_ERROR', '该贴纸暂不支持', { field: 'sticker' })
   }
   return { kind: 'sticker', content: sticker, replyToId, image: null }
 }
@@ -1062,7 +1050,7 @@ function parseOptionalId(value: unknown): number | null {
   if (value === undefined || value === null || value === '') return null
   const id = typeof value === 'number' ? value : Number(value)
   if (!Number.isInteger(id) || id <= 0) {
-    throw new ApiError(400, 'VALIDATION_ERROR', 'replyToId 不合法', { field: 'replyToId' })
+    throw new ApiError(400, 'VALIDATION_ERROR', '引用的消息不合法', { field: 'replyToId' })
   }
   return id
 }
@@ -1088,9 +1076,7 @@ async function toggleFriendSetting(c: Context<AppEnv>, field: 'pinned' | 'muted'
   if (!row) throw new ApiError(404, 'FRIEND_NOT_FOUND', '好友关系不存在')
 
   const next = row.value ? 0 : 1
-  await c.env.DB.prepare(
-    `UPDATE friendships SET ${field} = ? WHERE user_id = ? AND friend_id = ?`,
-  )
+  await c.env.DB.prepare(`UPDATE friendships SET ${field} = ? WHERE user_id = ? AND friend_id = ?`)
     .bind(next, userId, friendId)
     .run()
 
@@ -1108,13 +1094,15 @@ function toRequestDto(row: RequestRow) {
 }
 
 async function findFriendship(db: D1Database, userId: number, friendId: number) {
-  return db.prepare('SELECT 1 AS ok FROM friendships WHERE user_id = ? AND friend_id = ?')
+  return db
+    .prepare('SELECT 1 AS ok FROM friendships WHERE user_id = ? AND friend_id = ?')
     .bind(userId, friendId)
     .first<{ ok: number }>()
 }
 
 async function getNickname(db: D1Database, userId: number, fallback: string): Promise<string> {
-  const row = await db.prepare('SELECT nickname FROM profiles WHERE user_id = ?')
+  const row = await db
+    .prepare('SELECT nickname FROM profiles WHERE user_id = ?')
     .bind(userId)
     .first<{ nickname: string }>()
   return row?.nickname ?? fallback

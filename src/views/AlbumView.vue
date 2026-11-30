@@ -194,7 +194,7 @@ const removePhoto = async (photo: AlbumPhoto) => {
 // 下载照片：先把地址转成 Blob，再触发浏览器下载，DataURL 和网络图片都适用
 const downloadPhoto = async (photo: AlbumPhoto) => {
   // 用描述当文件名，替换掉系统不允许的字符
-  const name = (photo.description || '新年照片').replace(/[\\/:*?"<>|]/g, '-')
+  const name = (photo.description || '我的照片').replace(/[\\/:*?"<>|]/g, '-')
   try {
     const blob = await (await fetch(photo.url)).blob()
     const ext = blob.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png'
@@ -214,7 +214,7 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
 </script>
 
 <template>
-  <PageShell title="新年相册" subtitle="记录瞬间，点开照片可查看大图">
+  <PageShell title="相册" subtitle="记录瞬间，点开照片可查看大图">
     <!-- 工具行右侧：照片总数 + 上传入口 -->
     <template #actions>
       <span class="text-sm text-ink-400 tabular-nums">共 {{ album.photos.length }} 张</span>
