@@ -11,7 +11,7 @@ import {
   uploadAvatar as uploadAvatarRequest,
 } from '@/api/auth'
 import type { AuthUser } from '@/api/auth'
-import { clearAccount, readProfile, rememberKnownUser } from '@/api/user'
+import { clearAccount, readProfile, rememberKnownUser } from '@/utils/userCache'
 import type { UserProfile } from '@/types'
 
 // 类型从 store 再导出，兼容原有引用方式

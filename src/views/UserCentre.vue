@@ -18,10 +18,10 @@ import { fetchMyReplies } from '@/api/wish'
 import type { MyReplyDto } from '@/api/wish'
 import type { AlbumPhoto, Wish } from '@/types'
 // 公共组件：页面外框（工具行标题）、祝福卡片、照片网格与灯箱
-import PageShell from '@/components/PageShell.vue'
-import WishCard from '@/components/WishCard.vue'
-import PhotoGrid from '@/components/PhotoGrid.vue'
-import PhotoLightbox from '@/components/PhotoLightbox.vue'
+import PageShell from '@/components/layout/PageShell.vue'
+import WishCard from '@/components/wish/WishCard.vue'
+import PhotoGrid from '@/components/album/PhotoGrid.vue'
+import PhotoLightbox from '@/components/album/PhotoLightbox.vue'
 
 const user = useUserStore()
 const wishStore = useWishStore()
@@ -459,11 +459,7 @@ const confirmDeleteAccount = async () => {
 
         <!-- 数据概览：点击跳到对应分段 -->
         <div class="mt-4 grid grid-cols-3 divide-x divide-line rounded-xl bg-canvas py-3">
-          <button
-            type="button"
-            class="cursor-pointer px-2 text-center"
-            @click="activeTab = 'wish'"
-          >
+          <button type="button" class="cursor-pointer px-2 text-center" @click="activeTab = 'wish'">
             <p class="text-lg font-semibold text-ink-900 tabular-nums">{{ myWishes.length }}</p>
             <p class="text-xs text-ink-500">我的祝福</p>
           </button>
@@ -696,7 +692,9 @@ const confirmDeleteAccount = async () => {
                 />
               </div>
               <div>
-                <label class="mb-1.5 block text-xs text-ink-600" for="pwd-next">新密码（6-20 位）</label>
+                <label class="mb-1.5 block text-xs text-ink-600" for="pwd-next"
+                  >新密码（6-20 位）</label
+                >
                 <el-input
                   id="pwd-next"
                   v-model="passwordForm.next"
@@ -706,7 +704,9 @@ const confirmDeleteAccount = async () => {
                 />
               </div>
               <div>
-                <label class="mb-1.5 block text-xs text-ink-600" for="pwd-confirm">确认新密码</label>
+                <label class="mb-1.5 block text-xs text-ink-600" for="pwd-confirm"
+                  >确认新密码</label
+                >
                 <el-input
                   id="pwd-confirm"
                   v-model="passwordForm.confirm"

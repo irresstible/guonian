@@ -46,15 +46,6 @@ const renderToCanvas = (
     img.src = url
   })
 
-// 输出 DataURL：本地相册等场景使用
-export const compressImage = async (
-  file: File,
-  { quality = 0.82, ...options }: CompressOptions = {},
-): Promise<string> => {
-  const canvas = await renderToCanvas(file, options)
-  return canvas.toDataURL('image/jpeg', quality)
-}
-
 // 检测浏览器能否输出 WebP：能则优先使用，同画质体积通常比 JPEG 小 25%-35%
 const supportsWebp = (canvas: HTMLCanvasElement): boolean =>
   canvas.toDataURL('image/webp').startsWith('data:image/webp')

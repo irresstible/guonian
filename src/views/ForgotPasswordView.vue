@@ -8,7 +8,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { useRouter } from 'vue-router'
 // 与登录/注册页共用同一套分栏式布局
 // 认证页统一布局：分栏式（桌面品牌栏 + 表单区）
-import AuthLayout from '@/components/AuthLayout.vue'
+import AuthLayout from '@/components/layout/AuthLayout.vue'
 // 找回密码：验证码由服务端下发并校验，密码重置写入服务端账号
 import { resetPassword, sendPasswordCode } from '@/api/auth'
 import { ApiRequestError } from '@/api/http'
@@ -98,8 +98,7 @@ const sendSmsCode = async () => {
     startCountdown(60)
   } catch (error) {
     if (error instanceof ApiRequestError) {
-      const retry = (error.details as { retryAfterSeconds?: number } | undefined)
-        ?.retryAfterSeconds
+      const retry = (error.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds
       ElMessage.warning(error.message)
       if (retry) startCountdown(Math.max(1, Math.ceil(retry)))
       return
@@ -152,11 +151,7 @@ const handleSubmit = async () => {
       @submit.prevent="handleSubmit"
     >
       <el-form-item label="手机号" prop="phone" class="mb-4!">
-        <el-input
-          v-model="form.phone"
-          placeholder="请填写注册手机号"
-          maxlength="11"
-        />
+        <el-input v-model="form.phone" placeholder="请填写注册手机号" maxlength="11" />
       </el-form-item>
 
       <el-form-item label="验证码" prop="smsCode" class="mb-4!">
@@ -218,7 +213,9 @@ const handleSubmit = async () => {
       >
         <RouterLink to="/login" class="no-underline hover:text-accent-strong">返回登录</RouterLink>
         <span class="text-ink-200">|</span>
-        <RouterLink to="/register" class="no-underline hover:text-accent-strong">立即注册</RouterLink>
+        <RouterLink to="/register" class="no-underline hover:text-accent-strong"
+          >立即注册</RouterLink
+        >
         <span class="text-ink-200">|</span>
         <RouterLink to="/" class="no-underline hover:text-accent-strong">返回首页</RouterLink>
       </div>

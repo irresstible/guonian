@@ -1,4 +1,7 @@
 <script setup lang="ts">
+// @ 好友选择器：弹出当前用户好友列表，选中后向父级发出提及文本。
+// 好友数据来自 chat store，弹层每次打开时兜底加载，已加载则直接复用。
+// 游客或暂无好友时只渲染提示文案，不展示列表。
 import { ref } from 'vue'
 import { useChatStore } from '@/stores/chat'
 import { useUserStore } from '@/stores/user'
@@ -17,6 +20,7 @@ const onShow = () => {
   chat.load().catch(() => undefined)
 }
 
+// 统一输出「@昵称 + 空格」，父级可直接插入输入框光标处
 const pick = (name: string) => {
   emit('select', `@${name} `)
   visible.value = false
@@ -24,7 +28,13 @@ const pick = (name: string) => {
 </script>
 
 <template>
-  <el-popover v-model:visible="visible" placement="top-end" :width="220" trigger="click" @show="onShow">
+  <el-popover
+    v-model:visible="visible"
+    placement="top-end"
+    :width="220"
+    trigger="click"
+    @show="onShow"
+  >
     <template #reference>
       <button
         type="button"

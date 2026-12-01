@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // 统一内容页外框：版心 + 工具行标题（标题在左、操作在右），不再有装饰性标题三件套
+// width 控制版心宽度，title 为空时不渲染标题区（如 404 页面）。
+// 右侧操作走 actions 插槽，页面正文走默认插槽。
 withDefaults(
   defineProps<{
     // 版心宽度与顶栏一致，默认 6xl

@@ -1,3 +1,5 @@
+// 应用入口：创建 Vue 实例，注册全局图标、Pinia 与路由，并在挂载前启动实时通道。
+// 图标按需注册，避免整包引入；函数式调用的 Message/MessageBox 需单独引样式。
 import { createApp } from 'vue'
 // 只引入项目实际用到的图标，避免把整套图标打进包里
 import { EditPen, Message, Upload } from '@element-plus/icons-vue'

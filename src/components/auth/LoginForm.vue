@@ -10,13 +10,16 @@ import { useUserStore } from '@/stores/user'
 // 接口错误类型：用于区分账号锁定、密码错误等情况
 import { ApiRequestError } from '@/api/http'
 // 图形验证码组件：只展示后端生成的图片，通过 v-model:id 同步 captchaId
-import ImageCaptcha from '@/components/ImageCaptcha.vue'
+import ImageCaptcha from '@/components/auth/ImageCaptcha.vue'
 
 interface LoginForm {
   account: string
   password: string
   captcha: string
 }
+
+// 登录上下文：从需要登录的页面跳来时，提示登录目的（可选）
+defineProps<{ context?: string }>()
 
 // 登录成功由父组件决定后续动作（页面跳转 / 关闭弹窗）
 const emit = defineEmits<{ success: [] }>()
@@ -56,8 +59,7 @@ const rules: FormRules<LoginForm> = {
 
 // 表单未填完整时不亮起按钮
 const canSubmit = computed(
-  () =>
-    form.account.trim().length >= 3 && form.password.length >= 6 && form.captcha.length === 4,
+  () => form.account.trim().length >= 3 && form.password.length >= 6 && form.captcha.length === 4,
 )
 
 // 刷新图形验证码并清空输入，避免同一张验证码被重复尝试
@@ -109,7 +111,8 @@ const handleSubmit = async () => {
 </script>
 
 <template>
-  <h1 class="text-center text-2xl font-medium text-gray-900">登录</h1>
+  <h1 class="text-center text-2xl font-medium text-ink-900">登录</h1>
+  <p v-if="context" class="mt-2 text-center text-sm text-ink-500">{{ context }}</p>
 
   <el-form
     ref="formRef"
@@ -122,10 +125,7 @@ const handleSubmit = async () => {
     @submit.prevent="handleSubmit"
   >
     <el-form-item label="账号" prop="account" class="mb-4!">
-      <el-input
-        v-model="form.account"
-        placeholder="请输入手机号或账号"
-      />
+      <el-input v-model="form.account" placeholder="请输入手机号或账号" />
     </el-form-item>
 
     <el-form-item label="密码" prop="password" class="mb-4!">

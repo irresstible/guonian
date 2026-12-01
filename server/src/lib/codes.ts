@@ -1,6 +1,7 @@
 import type { Env } from './env'
 
 // 验证码类短 TTL 数据统一存 KV；D1 不再保留对应表。
+// 键前缀按用途区分（注册/找回密码/图形验证码），互不覆盖。
 // 明文 code 仅用于演示环境站长排查，生产可删掉该字段。
 const CAPTCHA_PREFIX = 'captcha:'
 const CODE_PREFIX = { reg: 'code:reg:', reset: 'code:reset:' } as const
@@ -33,6 +34,7 @@ export async function takeCaptcha(env: Env, id: string): Promise<string | null> 
   return answerHash
 }
 
+// 解析失败视为无记录，避免 KV 中的脏数据让接口直接 500
 export async function getCode(
   env: Env,
   kind: CodeKind,

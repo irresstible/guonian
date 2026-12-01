@@ -9,8 +9,8 @@ import {
   togglePhotoLike,
   uploadPhotoWithProgress,
 } from '@/api/album'
-import { hasLegacyAlbum, migrateLegacyAlbum } from '@/api/albumMigration'
-import type { MigrationResult } from '@/api/albumMigration'
+import { hasLegacyAlbum, migrateLegacyAlbum } from '@/utils/albumMigration'
+import type { MigrationResult } from '@/utils/albumMigration'
 import type { PhotoCommentDto, PhotoDto } from '@/api/album'
 import { onRealtime } from '@/realtime'
 import { useUserStore } from '@/stores/user'

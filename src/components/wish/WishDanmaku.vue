@@ -1,14 +1,18 @@
 <script setup lang="ts">
+// 祝福弹幕：轮询后端新增祝福，逐条从右向左飘过，作为祝福墙顶部的动态装饰。
+// 首次请求只记录基线 latestId，不回放历史祝福；之后按 id 增量拉取。
+// 轮询失败静默重试，组件卸载时清理所有定时器与待播队列。
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { fetchDanmaku } from '@/api/wish'
 
-// 祝福弹幕：轮询新增祝福，逐条从右向左飘过；首次请求只取基线，避免回放历史
+// 单条弹幕：id 用于去重与 key，lane 决定纵向轨道
 interface DanmakuItem {
   id: number
   text: string
   lane: number
 }
 
+// 轮询 8s、每 1.4s 放行一条、单条存活 10s；两条轨道交替使用
 const POLL_INTERVAL = 8000
 const RELEASE_INTERVAL = 1400
 const ITEM_LIFETIME = 10000
@@ -64,6 +68,7 @@ onMounted(async () => {
   releaseTimer = window.setInterval(release, RELEASE_INTERVAL)
 })
 
+// 停止轮询与放行，并逐条清理存活计时器，避免卸载后仍修改响应式状态
 onBeforeUnmount(() => {
   if (pollTimer) window.clearInterval(pollTimer)
   if (releaseTimer) window.clearInterval(releaseTimer)
@@ -74,9 +79,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    class="relative h-14 overflow-hidden rounded-xl border border-line bg-surface"
-  >
+  <div class="relative h-14 overflow-hidden rounded-xl border border-line bg-surface">
     <span
       class="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 rounded-full bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-500"
     >

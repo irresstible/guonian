@@ -14,10 +14,11 @@ import { compressImageToBlob } from '@/utils/image'
 import { ApiRequestError } from '@/api/http'
 import type { AlbumPhoto } from '@/types'
 // 公共页面外框与标题；照片网格与灯箱和用户中心共用
-import PageShell from '@/components/PageShell.vue'
-import PhotoGrid from '@/components/PhotoGrid.vue'
-import PhotoLightbox from '@/components/PhotoLightbox.vue'
-import EmptyState from '@/components/EmptyState.vue'
+import PageShell from '@/components/layout/PageShell.vue'
+import PhotoGrid from '@/components/album/PhotoGrid.vue'
+import PhotoLightbox from '@/components/album/PhotoLightbox.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import SkeletonGrid from '@/components/common/SkeletonGrid.vue'
 
 const user = useUserStore()
 const album = useAlbumStore()
@@ -47,11 +48,22 @@ const scrollToTop = () => {
 }
 
 // 进入页面拉取服务端照片（游客也可浏览），登录后顺带迁移旧版本地照片
+// 加载失败：网格区展示可重试空态
+const loadFailed = ref(false)
+const retryLoad = async () => {
+  loadFailed.value = false
+  try {
+    await album.load()
+  } catch {
+    loadFailed.value = true
+  }
+}
+
 onMounted(async () => {
   try {
     await album.load()
   } catch {
-    ElMessage.error('照片加载失败，请稍后重试')
+    loadFailed.value = true
   }
 
   const result = await album.migrateLegacy().catch(() => null)
@@ -98,14 +110,9 @@ const pump = async () => {
         continue
       }
       // 默认用文件名（去掉扩展名）作为描述；上传者由服务端记录
-      await album.addPhoto(
-        blob,
-        raw.name.replace(/\.[^.]+$/, ''),
-        'photo.webp',
-        (percent) => {
-          uploadProgress.value = percent
-        },
-      )
+      await album.addPhoto(blob, raw.name.replace(/\.[^.]+$/, ''), 'photo.webp', (percent) => {
+        uploadProgress.value = percent
+      })
       // 新照片插到列表最前，回到第一页让用户立即看到
       page.value = 1
       uploaded += 1
@@ -244,9 +251,25 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
       class="mt-5 w-56"
     />
 
+    <!-- 加载中 / 加载失败：统一骨架与可重试空态 -->
+    <SkeletonGrid
+      v-if="album.loading && !album.photos.length"
+      class="mt-8"
+      variant="tile"
+      :count="12"
+    />
+    <EmptyState
+      v-else-if="loadFailed"
+      class="mt-8"
+      icon="Picture"
+      text="照片加载失败，请检查网络后重试"
+      retryable
+      @retry="retryLoad"
+    />
+
     <!-- 相册公开浏览：未登录也能查看照片，上传/编辑/删除需登录 -->
     <PhotoGrid
-      v-if="album.photos.length"
+      v-else-if="album.photos.length"
       class="mt-8"
       :photos="pagedPhotos"
       @open="openLightbox"

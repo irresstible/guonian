@@ -16,23 +16,42 @@ import { ApiRequestError } from '@/api/http'
 // 登录账号：发布祝福时作为作者，不再手填昵称
 import { useUserStore } from '@/stores/user'
 // 公共组件：页面外框（工具行标题）、空状态、祝福卡片
-import PageShell from '@/components/PageShell.vue'
-import EmptyState from '@/components/EmptyState.vue'
-import WishCard from '@/components/WishCard.vue'
-import WishDanmaku from '@/components/WishDanmaku.vue'
-import EmojiPicker from '@/components/EmojiPicker.vue'
-import FriendMentionPicker from '@/components/FriendMentionPicker.vue'
+import PageShell from '@/components/layout/PageShell.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import WishCard from '@/components/wish/WishCard.vue'
+import WishDanmaku from '@/components/wish/WishDanmaku.vue'
+import EmojiPicker from '@/components/common/EmojiPicker.vue'
+import FriendMentionPicker from '@/components/common/FriendMentionPicker.vue'
 
 const wishStore = useWishStore()
 const user = useUserStore()
 const route = useRoute()
 
 // 进入页面拉取服务端祝福列表（游客也可读），登录后同时拉取我的祝福
+// 加载失败：不打断输入，列表区展示可重试空态
+const wishLoadFailed = ref(false)
+const retryLoadWishes = async () => {
+  wishLoadFailed.value = false
+  await wishStore.load().catch(() => {
+    wishLoadFailed.value = true
+  })
+}
+
 onMounted(async () => {
   document.addEventListener('pointerdown', onDocPointerDown, true)
-  await wishStore.load().catch(() => ElMessage.error('祝福加载失败，请稍后重试'))
+  await wishStore.load().catch(() => {
+    wishLoadFailed.value = true
+  })
   if (user.isLoggedIn) wishStore.loadMine().catch(() => undefined)
   knownTopId.value = wishStore.wishes[0]?.id ?? 0
+  // 登录回跳（intent=publish）或刷新：恢复暂存草稿并展开发布器聚焦
+  const savedDraft = window.sessionStorage.getItem(DRAFT_KEY)
+  if (savedDraft && !content.value) content.value = savedDraft
+  if (route.query.intent === 'publish') {
+    composerOpen.value = true
+    await nextTick()
+    composerInputRef.value?.focus()
+  }
   focusSharedWish()
 })
 
@@ -66,6 +85,13 @@ const initial = computed(() => displayName.value.slice(0, 1) || '新')
 
 // 发布表单与筛选
 const content = ref('')
+
+// 草稿实时暂存：登录回跳后恢复，游客写的内容不丢（动图附件无法持久化）
+const DRAFT_KEY = 'wish-draft'
+watch(content, (value) => {
+  if (value) window.sessionStorage.setItem(DRAFT_KEY, value)
+  else window.sessionStorage.removeItem(DRAFT_KEY)
+})
 // 匿名发布：服务端不会保存昵称与头像快照
 const anonymous = ref(false)
 const filter = ref<'latest' | 'mine'>('latest')
@@ -73,6 +99,8 @@ const keyword = ref('')
 // 发布器展开状态：聚焦后展开工具行；点击发布器以外区域且无内容时自动收起
 const composerOpen = ref(false)
 const composerBoxRef = ref<HTMLElement>()
+// 发布器输入实例：登录回跳后自动聚焦
+const composerInputRef = ref<{ focus: () => void } | null>(null)
 
 // 点击外部收起：发布器自身与 teleported 的表情/@ 弹层（.el-popover）不算外部
 const onDocPointerDown = (event: PointerEvent) => {
@@ -320,210 +348,238 @@ const removeWish = async (wish: Wish) => {
       </button>
     </template>
 
-    <!-- 发布器：头像与无边框输入融为一体，聚焦展开工具行，点击外部自动收起 -->
-    <section
-      ref="composerBoxRef"
-      class="mt-6 rounded-xl border bg-surface p-3 transition sm:p-4"
-      :class="composerOpen ? 'border-accent/40' : 'border-line'"
-    >
-      <div class="flex items-start gap-3">
-        <el-avatar :size="36" :src="user.profile.avatar || undefined" :alt="displayName">
-          {{ initial }}
-        </el-avatar>
-        <div class="min-w-0 flex-1">
-          <el-input
-            v-model="content"
-            type="textarea"
-            :autosize="{ minRows: 1, maxRows: 5 }"
-            maxlength="120"
-            resize="none"
-            class="composer-input"
-            placeholder="写下你的祝福…"
-            @focus="composerOpen = true"
-            @keydown.ctrl.enter.prevent="publishWish"
-          />
-          <!-- 动图预览：发布前可移除 -->
-          <div v-if="imagePreview" class="relative mt-3 inline-block">
-            <img
-              :src="imagePreview"
-              alt="动图预览"
-              class="max-h-40 rounded-lg border border-line"
-            />
-            <button
-              type="button"
-              class="absolute -top-2 -right-2 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-ink-800 text-xs text-white transition hover:bg-ink-700"
-              aria-label="移除动图"
-              @click="clearImage"
-            >
-              ×
-            </button>
-          </div>
-          <!-- 工具行：聚焦或已有内容时显示 -->
-          <div
-            v-if="composerOpen || content || imagePreview"
-            class="mt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
-          >
-            <p class="min-w-0 text-xs text-ink-400">
-              <template v-if="user.isLoggedIn">
-                将以「{{ anonymous ? '匿名祝福' : displayName }}」的身份发布 · Ctrl + Enter 快速发布
-              </template>
-              <template v-else>
-                <RouterLink
-                  to="/login"
-                  class="font-medium text-accent-strong no-underline hover:underline"
-                >
-                  登录
-                </RouterLink>
-                后即可发布祝福
-              </template>
-            </p>
-            <div class="flex flex-wrap items-center gap-1.5">
-              <el-checkbox v-model="anonymous" size="small">匿名</el-checkbox>
-              <input
-                ref="imageInput"
-                type="file"
-                accept="image/gif,image/webp,image/png,image/jpeg"
-                class="hidden"
-                @change="onPickImage"
-              />
-              <button
-                type="button"
-                class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-700"
-                title="添加动图"
-                aria-label="添加动图"
-                @click="openImagePicker"
-              >
-                <el-icon :size="16"><Picture /></el-icon>
-              </button>
-              <FriendMentionPicker @select="appendMention" />
-              <EmojiPicker @select="appendEmoji" />
-              <!-- 自绘计数：不再用 EP 的框内计数，跟发布按钮同行右对齐 -->
-              <span v-if="composerOpen" class="mr-1 text-[11px] text-ink-300 tabular-nums">
-                {{ content.length }} / 120
-              </span>
-              <el-button type="primary" @click="publishWish">发布祝福</el-button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- 祝福弹幕：默认收起，开关在标题行 -->
     <WishDanmaku v-if="danmakuOn" class="mt-4" />
 
-    <!-- 筛选与搜索 -->
-    <section class="mt-8">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="flex items-center gap-1 rounded-full border border-line bg-surface p-1">
-            <button
-              v-for="tab in tabs"
-              :key="tab.key"
-              type="button"
-              class="cursor-pointer rounded-full px-3.5 py-1.5 text-sm transition"
-              :class="
-                filter === tab.key
-                  ? 'bg-accent-soft font-medium text-accent-strong'
-                  : 'text-ink-500 hover:text-ink-900'
-              "
-              :aria-pressed="filter === tab.key"
-              @click="filter = tab.key"
-            >
-              {{ tab.label }}
-            </button>
-          </div>
-
-          <!-- 排序：仅「全部」时可选最新 / 最热 -->
-          <div
-            v-if="filter === 'latest'"
-            class="flex items-center gap-1 rounded-full border border-line bg-surface p-1"
-          >
-            <button
-              v-for="option in sortOptions"
-              :key="option.key"
-              type="button"
-              class="cursor-pointer rounded-full px-3.5 py-1.5 text-sm transition"
-              :class="
-                wishStore.sort === option.key
-                  ? 'bg-accent-soft font-medium text-accent-strong'
-                  : 'text-ink-500 hover:text-ink-900'
-              "
-              :aria-pressed="wishStore.sort === option.key"
-              @click="changeSort(option.key)"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-        </div>
-        <el-input
-          v-model="keyword"
-          placeholder="搜索本页祝福或昵称"
-          clearable
-          class="w-full sm:w-64"
-        />
-      </div>
-
-      <p class="mt-3 text-xs text-ink-400">
-        {{
-          filter === 'mine'
-            ? '只显示你发布的祝福'
-            : wishStore.sort === 'hot'
-              ? '按回复与表情互动的热度排列'
-              : '最新发布的排在最前'
-        }}
-      </p>
-
-      <!-- 首屏骨架屏：避免白屏跳动 -->
-      <div
-        v-if="wishStore.loading && !filteredWishes.length"
-        class="mt-4 columns-1 gap-4 sm:columns-2 lg:columns-3"
-      >
-        <div
-          v-for="i in 6"
-          :key="i"
-          class="mb-4 break-inside-avoid rounded-xl border border-line bg-surface p-5"
+    <!-- 桌面双栏：左侧常驻发布器，右侧浏览与筛选；移动端保持单列 -->
+    <div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)] lg:items-start">
+      <!-- 发布器：头像与无边框输入融为一体，聚焦展开工具行，点击外部自动收起 -->
+      <aside class="min-w-0 lg:sticky lg:top-20">
+        <section
+          ref="composerBoxRef"
+          class="rounded-xl border bg-surface p-3 transition sm:p-4"
+          :class="composerOpen ? 'border-accent/40' : 'border-line'"
         >
-          <el-skeleton animated :rows="3" />
+          <div class="flex items-start gap-3">
+            <el-avatar :size="36" :src="user.profile.avatar || undefined" :alt="displayName">
+              {{ initial }}
+            </el-avatar>
+            <div class="min-w-0 flex-1">
+              <el-input
+                ref="composerInputRef"
+                v-model="content"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 5 }"
+                maxlength="120"
+                resize="none"
+                class="composer-input"
+                placeholder="写下你的祝福…"
+                @focus="composerOpen = true"
+                @keydown.ctrl.enter.prevent="publishWish"
+              />
+              <!-- 动图预览：发布前可移除 -->
+              <div v-if="imagePreview" class="relative mt-3 inline-block">
+                <img
+                  :src="imagePreview"
+                  alt="动图预览"
+                  class="max-h-40 rounded-lg border border-line"
+                />
+                <button
+                  type="button"
+                  class="absolute -top-2 -right-2 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-ink-800 text-xs text-white transition hover:bg-ink-700"
+                  aria-label="移除动图"
+                  @click="clearImage"
+                >
+                  ×
+                </button>
+              </div>
+              <!-- 工具行：聚焦或已有内容时显示 -->
+              <div
+                v-if="composerOpen || content || imagePreview"
+                class="mt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+              >
+                <p class="min-w-0 text-xs text-ink-400">
+                  <template v-if="user.isLoggedIn">
+                    将以「{{ anonymous ? '匿名祝福' : displayName }}」的身份发布 · Ctrl + Enter
+                    快速发布
+                  </template>
+                  <template v-else>
+                    <RouterLink
+                      :to="`/login?redirect=${encodeURIComponent('/wish?intent=publish')}`"
+                      class="font-medium text-accent-strong no-underline hover:underline"
+                    >
+                      登录
+                    </RouterLink>
+                    后即可发布，已输入的内容会自动保留
+                  </template>
+                </p>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <el-checkbox v-model="anonymous" size="small">匿名</el-checkbox>
+                  <input
+                    ref="imageInput"
+                    type="file"
+                    accept="image/gif,image/webp,image/png,image/jpeg"
+                    class="hidden"
+                    @change="onPickImage"
+                  />
+                  <button
+                    type="button"
+                    class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-700"
+                    title="添加动图"
+                    aria-label="添加动图"
+                    @click="openImagePicker"
+                  >
+                    <el-icon :size="16"><Picture /></el-icon>
+                  </button>
+                  <FriendMentionPicker @select="appendMention" />
+                  <EmojiPicker @select="appendEmoji" />
+                  <!-- 自绘计数：不再用 EP 的框内计数，跟发布按钮同行右对齐 -->
+                  <span v-if="composerOpen" class="mr-1 text-[11px] text-ink-300 tabular-nums">
+                    {{ content.length }} / 120
+                  </span>
+                  <el-button v-if="user.isLoggedIn" type="primary" @click="publishWish">
+                    发布祝福
+                  </el-button>
+                  <!-- 游客：按钮即登录入口，携带回跳，登录后恢复草稿并聚焦 -->
+                  <el-button
+                    v-else
+                    type="primary"
+                    tag="RouterLink"
+                    :to="`/login?redirect=${encodeURIComponent('/wish?intent=publish')}`"
+                  >
+                    登录后发布
+                  </el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- 右侧：筛选、搜索、列表与分页 -->
+      <section class="min-w-0">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-1 rounded-full border border-line bg-surface p-1">
+              <button
+                v-for="tab in tabs"
+                :key="tab.key"
+                type="button"
+                class="cursor-pointer rounded-full px-3.5 py-1.5 text-sm transition"
+                :class="
+                  filter === tab.key
+                    ? 'bg-accent-soft font-medium text-accent-strong'
+                    : 'text-ink-500 hover:text-ink-900'
+                "
+                :aria-pressed="filter === tab.key"
+                @click="filter = tab.key"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+
+            <!-- 排序：仅「全部」时可选最新 / 最热 -->
+            <div
+              v-if="filter === 'latest'"
+              class="flex items-center gap-1 rounded-full border border-line bg-surface p-1"
+            >
+              <button
+                v-for="option in sortOptions"
+                :key="option.key"
+                type="button"
+                class="cursor-pointer rounded-full px-3.5 py-1.5 text-sm transition"
+                :class="
+                  wishStore.sort === option.key
+                    ? 'bg-accent-soft font-medium text-accent-strong'
+                    : 'text-ink-500 hover:text-ink-900'
+                "
+                :aria-pressed="wishStore.sort === option.key"
+                @click="changeSort(option.key)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+          </div>
+          <el-input
+            v-model="keyword"
+            placeholder="搜索本页祝福或昵称"
+            clearable
+            class="w-full sm:w-64"
+          />
         </div>
-      </div>
 
-      <!-- 瀑布流：统一白卡，靠内容长短形成错落感 -->
-      <ul
-        v-else-if="filteredWishes.length"
-        ref="listRef"
-        class="mt-4 columns-1 gap-4 sm:columns-2 lg:columns-3"
-      >
-        <WishCard
-          v-for="wish in filteredWishes"
-          :key="wish.id"
-          :wish="wish"
-          :data-wish-id="wish.id"
-          :can-manage="canManage(wish)"
-          :can-reply="canReply()"
-          :account="user.account"
-          :highlighted="highlightId === wish.id"
-          class="mb-4"
-          @remove="removeWish"
+        <p class="mt-3 text-xs text-ink-400">
+          {{
+            filter === 'mine'
+              ? '只显示你发布的祝福'
+              : wishStore.sort === 'hot'
+                ? '按回复与表情互动的热度排列'
+                : '最新发布的排在最前'
+          }}
+        </p>
+
+        <!-- 首屏骨架屏：避免白屏跳动 -->
+        <div
+          v-if="wishStore.loading && !filteredWishes.length"
+          class="mt-4 columns-1 gap-4 sm:columns-2"
+        >
+          <div
+            v-for="i in 6"
+            :key="i"
+            class="mb-4 break-inside-avoid rounded-xl border border-line bg-surface p-5"
+          >
+            <el-skeleton animated :rows="3" />
+          </div>
+        </div>
+
+        <!-- 加载失败：可重试空态，不打断已输入的草稿 -->
+        <EmptyState
+          v-else-if="wishLoadFailed"
+          class="mt-4"
+          icon="ChatLineSquare"
+          text="祝福加载失败，请检查网络后重试"
+          retryable
+          @retry="retryLoadWishes"
         />
-      </ul>
 
-      <!-- 空状态：区分未登录、搜索无结果和没有数据 -->
-      <EmptyState v-else class="mt-4" icon="ChatLineSquare" :text="emptyText" />
+        <!-- 瀑布流：统一白卡，靠内容长短形成错落感 -->
+        <ul
+          v-else-if="filteredWishes.length"
+          ref="listRef"
+          class="mt-4 columns-1 gap-4 sm:columns-2"
+        >
+          <WishCard
+            v-for="wish in filteredWishes"
+            :key="wish.id"
+            :wish="wish"
+            :data-wish-id="wish.id"
+            :can-manage="canManage(wish)"
+            :can-reply="canReply()"
+            :account="user.account"
+            :highlighted="highlightId === wish.id"
+            class="mb-4"
+            @remove="removeWish"
+          />
+        </ul>
 
-      <!-- 分页：只在「全部」页签展示，每页 WISH_PAGE_SIZE 条 -->
-      <div v-if="filter === 'latest' && wishStore.total" class="mt-6 flex justify-center">
-        <el-pagination
-          background
-          layout="prev, pager, next"
-          :total="wishStore.total"
-          :page-size="WISH_PAGE_SIZE"
-          :current-page="wishStore.page"
-          :pager-count="5"
-          hide-on-single-page
-          @current-change="goToPage"
-        />
-      </div>
-    </section>
+        <!-- 空状态：区分未登录、搜索无结果和没有数据 -->
+        <EmptyState v-else class="mt-4" icon="ChatLineSquare" :text="emptyText" />
+
+        <!-- 分页：只在「全部」页签展示，每页 WISH_PAGE_SIZE 条 -->
+        <div v-if="filter === 'latest' && wishStore.total" class="mt-6 flex justify-center">
+          <el-pagination
+            background
+            layout="prev, pager, next"
+            :total="wishStore.total"
+            :page-size="WISH_PAGE_SIZE"
+            :current-page="wishStore.page"
+            :pager-count="5"
+            hide-on-single-page
+            @current-change="goToPage"
+          />
+        </div>
+      </section>
+    </div>
   </PageShell>
 </template>
 

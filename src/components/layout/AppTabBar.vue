@@ -1,5 +1,7 @@
 <script setup lang="ts">
-// 移动端底部 TabBar：五个主目的地一字排开，替代悬浮球菜单
+// 移动端底部 TabBar：五个主目的地一字排开，替代悬浮球菜单，仅 md 以下显示。
+// 顺序固定为首页/祝福墙/相册/聊天/我的，与视觉顺序一致。
+// 数据来源是路由与 chat store，仅负责展示、高亮与未读角标。
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { ChatDotRound, EditPen, HomeFilled, Picture, User } from '@element-plus/icons-vue'
@@ -10,7 +12,7 @@ import { chatConversationOpen } from '@/composables/useChatUi'
 const route = useRoute()
 const chat = useChatStore()
 
-// 顺序与底部从左到右一致；「我的」未登录时由全局守卫带去登录页
+// 「我的」未登录时由全局守卫带去登录页
 const tabItems = [
   { label: '首页', path: '/', icon: HomeFilled },
   { label: '祝福墙', path: '/wish', icon: EditPen },
@@ -19,7 +21,9 @@ const tabItems = [
   { label: '我的', path: '/user', icon: User },
 ]
 
+// 精确匹配路径决定高亮，避免子路由误亮到其他项
 const isActive = (path: string) => route.path === path
+// 未读数超过 99 时显示 99+，避免角标被撑宽
 const unreadText = computed(() => (chat.unreadCount > 99 ? '99+' : String(chat.unreadCount)))
 // 会话展开中：整条 TabBar 让位给聊天输入区
 const visible = computed(() => !(route.name === 'chat' && chatConversationOpen.value))

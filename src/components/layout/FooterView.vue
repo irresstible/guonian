@@ -1,5 +1,7 @@
 <script setup lang="ts">
-// 页脚年份自动跟随当前时间
+// 全站页脚：品牌标语、联系邮箱与版权年份组成的一行式信息栏。
+// 页面层负责在聊天室等全屏场景不渲染本组件。
+// 版权年份；跨年后需重新进入页面才会更新
 const year = new Date().getFullYear()
 // 联系邮箱：反馈与合作都走这个地址
 const contactEmail = 'newsyear@outlook.com'
@@ -16,7 +18,18 @@ const contactEmail = 'newsyear@outlook.com'
         <span>写祝福 · 聊近况 · 存照片</span>
       </p>
       <p class="flex items-center gap-3">
-        <a :href="`mailto:${contactEmail}`" class="no-underline transition hover:text-accent-strong">
+        <a
+          href="https://github.com/irresstible/guonian#readme"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="no-underline transition hover:text-accent-strong"
+        >
+          隐私说明与使用条款
+        </a>
+        <a
+          :href="`mailto:${contactEmail}`"
+          class="no-underline transition hover:text-accent-strong"
+        >
           {{ contactEmail }}
         </a>
         <span>© {{ year }} 保留所有权利</span>

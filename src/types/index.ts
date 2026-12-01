@@ -43,7 +43,7 @@ export interface Wish {
 // 一张相册照片
 export interface AlbumPhoto {
   id: number
-  // 图片地址：演示图是打包后的 URL，用户上传的是 DataURL
+  // 图片地址：服务端返回的受控访问地址
   url: string
   description: string
   createdAt: string
@@ -126,17 +126,6 @@ export interface ChatMessage {
   mentions?: number[]
   // 自己发出的消息对方是否已读
   read?: boolean
-}
-
-// 好友申请：全局共享，发送后需对方同意才会成为好友
-export interface FriendRequest {
-  id: number
-  // 发起方账号与展示名
-  from: string
-  fromName: string
-  // 接收方账号
-  to: string
-  time: string
 }
 
 // 用户个人资料

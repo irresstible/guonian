@@ -5,8 +5,8 @@ import { Picture } from '@element-plus/icons-vue'
 import { ApiRequestError } from '@/api/http'
 import { useWishStore } from '@/stores/wish'
 import { useUserStore } from '@/stores/user'
-import EmojiPicker from '@/components/EmojiPicker.vue'
-import FriendMentionPicker from '@/components/FriendMentionPicker.vue'
+import EmojiPicker from '@/components/common/EmojiPicker.vue'
+import FriendMentionPicker from '@/components/common/FriendMentionPicker.vue'
 import type { Wish, WishReply } from '@/types'
 
 // 祝福卡片：许愿墙与用户中心共用；本人可删除，登录后可回复他人的祝福

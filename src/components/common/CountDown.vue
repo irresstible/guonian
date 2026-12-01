@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 // 数字条独立成子组件：秒级跳动只重渲染数字，品牌与日期标签保持静态
-import CountdownUnits from '@/components/CountdownUnits.vue'
+import CountdownUnits from '@/components/common/CountdownUnits.vue'
 
 const DAY = 86_400_000
 

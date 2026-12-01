@@ -1,11 +1,14 @@
 <script setup lang="ts">
+// 表情选择器：点击触发按钮弹出 emoji-picker 弹层，选中后向父级抛出 unicode 字符。
+// 表情库是 Web Component，首次打开才挂载并只加载中文数据，降低首屏开销。
+// 插入位置与字数上限（如 120/500）由父级输入框控制，本组件不做截断。
 import { nextTick, onBeforeUnmount, ref } from 'vue'
 // 表情库：Web Component，按需加载中文表情数据，避免进页面就下载
 import 'emoji-picker-element'
 import zhCN from 'emoji-picker-element/i18n/zh_CN.js'
 import zhEmojiDataUrl from 'emoji-picker-element-data/zh/emojibase/data.json?url'
 // 自绘线性图标：替换原来的 emoji 触发按钮
-import AppIcon from '@/components/AppIcon.vue'
+import AppIcon from '@/components/common/AppIcon.vue'
 
 // 小尺寸用于回复框等紧凑场景
 const props = withDefaults(defineProps<{ small?: boolean }>(), { small: false })
@@ -35,6 +38,7 @@ const ensurePicker = async () => {
   pickerEl = picker
 }
 
+// 卸载时移除动态创建的 Web Component，避免弹层销毁后节点残留
 onBeforeUnmount(() => {
   pickerEl?.remove()
   pickerEl = null

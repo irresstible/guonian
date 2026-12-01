@@ -21,13 +21,13 @@ import { ApiRequestError } from '@/api/http'
 // 实时事件：好友申请/好友关系变化时立即刷新
 import { onRealtime } from '@/realtime'
 // 表情库：复用到聊天输入框
-import EmojiPicker from '@/components/EmojiPicker.vue'
+import EmojiPicker from '@/components/common/EmojiPicker.vue'
 // @ 好友选择器
-import FriendMentionPicker from '@/components/FriendMentionPicker.vue'
+import FriendMentionPicker from '@/components/common/FriendMentionPicker.vue'
 // 图片压缩：聊天图片上传前统一缩放，降低体积
 import { compressImageToBlob } from '@/utils/image'
 // 自绘线性图标（贴纸/置顶/免打扰/拍一拍）
-import AppIcon from '@/components/AppIcon.vue'
+import AppIcon from '@/components/common/AppIcon.vue'
 // Element Plus 图标：搜索/更多/发图/短语/添加/回到最新/空状态
 import {
   ArrowDown,
@@ -1383,8 +1383,8 @@ const rejectRequest = async (request: FriendRequestDto) => {
                   type="button"
                   class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-500 transition hover:bg-canvas hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
                   :disabled="!chat.activeFriend"
-                  title="快捷祝福"
-                  aria-label="快捷祝福"
+                  title="快捷短语"
+                  aria-label="快捷短语"
                 >
                   <el-icon :size="15"><MagicStick /></el-icon>
                 </button>

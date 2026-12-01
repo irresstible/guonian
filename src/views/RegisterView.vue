@@ -16,7 +16,7 @@ import { useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 
 // 认证页统一布局：分栏式（桌面品牌栏 + 表单区）
-import AuthLayout from '@/components/AuthLayout.vue'
+import AuthLayout from '@/components/layout/AuthLayout.vue'
 // 注册接口：服务端先校验短信验证码，再创建账号并直接建立会话
 import { useUserStore } from '@/stores/user'
 import { sendRegisterCode } from '@/api/auth'
@@ -135,8 +135,7 @@ const sendSmsCode = async () => {
     startCountdown(60)
   } catch (error) {
     if (error instanceof ApiRequestError) {
-      const retry = (error.details as { retryAfterSeconds?: number } | undefined)
-        ?.retryAfterSeconds
+      const retry = (error.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds
       ElMessage.warning(error.message)
       if (retry) startCountdown(Math.max(1, Math.ceil(retry)))
       return
@@ -203,29 +202,16 @@ const handleSubmit = async () => {
     >
       <!-- prop 必须与 rules 的 key 一致，校验提示才会显示在该项下方 -->
       <el-form-item label="手机号" prop="account" class="mb-4!">
-        <el-input
-          v-model="form.account"
-          placeholder="请填写手机号码"
-          maxlength="11"
-        />
+        <el-input v-model="form.account" placeholder="请填写手机号码" maxlength="11" />
       </el-form-item>
 
       <el-form-item label="昵称" prop="nickname" class="mb-4!">
-        <el-input
-          v-model="form.nickname"
-          placeholder="请填写昵称"
-          maxlength="12"
-        />
+        <el-input v-model="form.nickname" placeholder="请填写昵称" maxlength="12" />
       </el-form-item>
 
       <!-- show-password：提供小眼睛按钮切换明文/密文 -->
       <el-form-item label="密码" prop="password" class="mb-4!">
-        <el-input
-          v-model="form.password"
-          type="password"
-          placeholder="请填写密码"
-          show-password
-        />
+        <el-input v-model="form.password" type="password" placeholder="请填写密码" show-password />
       </el-form-item>
 
       <el-form-item label="确认密码" prop="confirmPassword" class="mb-4!">
@@ -292,7 +278,9 @@ const handleSubmit = async () => {
       >
         <RouterLink to="/login" class="no-underline hover:text-accent-strong">立即登录</RouterLink>
         <span class="text-ink-200">|</span>
-        <RouterLink to="/forgot-password" class="no-underline hover:text-accent-strong">找回密码</RouterLink>
+        <RouterLink to="/forgot-password" class="no-underline hover:text-accent-strong"
+          >找回密码</RouterLink
+        >
         <span class="text-ink-200">|</span>
         <RouterLink to="/" class="no-underline hover:text-accent-strong">返回首页</RouterLink>
       </div>

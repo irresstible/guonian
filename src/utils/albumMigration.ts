@@ -1,7 +1,7 @@
 // 旧版本相册数据迁移：把 localStorage 里的照片一次性上传到服务端
 // 旧数据结构见历史版本 AlbumPhoto：id / url（DataURL 或打包资源地址）/ description / createdAt
 import { readJSON, removeKey, writeJSON } from './storage'
-import { uploadPhotoWithProgress } from './album'
+import { uploadPhotoWithProgress } from '@/api/album'
 
 const LEGACY_KEY = 'newyears-album'
 const MIGRATED_KEY = 'newyears-album-migrated'

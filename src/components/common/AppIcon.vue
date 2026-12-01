@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 统一自绘线性图标：24px 网格、1.7 描边、currentColor，用于替代聊天等场景的 emoji 图标
 // 仅收录 Element Plus 图标库没有的图形，通用图形继续用 @element-plus/icons-vue
+// 名称限定在 props.name 联合类型内，新增图形需同时扩展类型与下方映射。
 const props = withDefaults(
   defineProps<{
     name: 'smile' | 'sticker' | 'pin' | 'bell-off' | 'wave'
@@ -9,7 +10,7 @@ const props = withDefaults(
   { size: 16 },
 )
 
-// 每个图标由若干 path 组成
+// 每个图标由若干 path 组成，键名须与 props.name 对应；映射缺项时模板取不到图形
 const ICON_PATHS: Record<string, string[]> = {
   smile: [
     'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z',

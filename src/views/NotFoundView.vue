@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// 404 页面：未知路由统一渲染，提供回首页和去祝福墙两个出口
-import PageShell from '@/components/PageShell.vue'
+// 404 页面：未知路由统一兜底渲染，提供回首页和去祝福墙两个出口。
+// 复用 PageShell 保持版心与留白一致；不传 title，因此不渲染标题区。
+import PageShell from '@/components/layout/PageShell.vue'
 </script>
 
 <template>
@@ -17,7 +18,9 @@ import PageShell from '@/components/PageShell.vue'
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h5L13 7h5.5A1.5 1.5 0 0 1 20 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13Z" />
+        <path
+          d="M4 5.5A1.5 1.5 0 0 1 5.5 4h5L13 7h5.5A1.5 1.5 0 0 1 20 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13Z"
+        />
         <path d="M10.5 13.2c.3-1 1.2-1.7 2.3-1.7 1.3 0 2.4.9 2.4 2.1 0 1.4-1.6 1.6-2.3 2.6" />
         <path d="M12.9 18.6v.2" />
       </svg>

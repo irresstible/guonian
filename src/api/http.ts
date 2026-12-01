@@ -1,9 +1,12 @@
-// 统一 API 请求封装：同域 Cookie 鉴权、JSON 解析、401 自动刷新一次
+// 统一 API 请求封装：同域 Cookie 鉴权、JSON 解析、401 自动刷新一次。
+// 所有失败统一抛 ApiRequestError，调用方只需按 status/code/message 处理。
+// 登录/注册/刷新/登出等会话接口不参与自动续期，避免刷新死循环。
 const API_PREFIX = '/api/v1'
 
-// 这些接口本身用于建立会话，不能再触发自动刷新，否则会死循环
+// 401 续期白名单：命中这些路径直接抛错，交由登录页处理
 const NO_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout']
 
+// 业务错误对象：保留 HTTP 状态、后端错误码与附加信息，供页面按需分支
 export class ApiRequestError extends Error {
   readonly status: number
   readonly code: string
@@ -43,7 +46,9 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
       method: options.method ?? 'GET',
       credentials: 'same-origin',
       headers:
-        options.body === undefined || isFormData ? undefined : { 'content-type': 'application/json' },
+        options.body === undefined || isFormData
+          ? undefined
+          : { 'content-type': 'application/json' },
       body:
         options.body === undefined
           ? undefined
@@ -56,6 +61,7 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
   }
 }
 
+// 统一解析响应：非 JSON 或字段缺失时回退默认文案，保证错误对象结构稳定
 async function parseResponse<T>(response: Response): Promise<T> {
   const text = await response.text()
   let data: unknown = null
@@ -66,8 +72,9 @@ async function parseResponse<T>(response: Response): Promise<T> {
   }
 
   if (!response.ok) {
-    const error = (data as { error?: { code?: string; message?: string; details?: unknown } } | null)
-      ?.error
+    const error = (
+      data as { error?: { code?: string; message?: string; details?: unknown } } | null
+    )?.error
     throw new ApiRequestError(
       response.status,
       error?.code ?? 'REQUEST_FAILED',
