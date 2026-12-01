@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // computed：好友筛选/消息分组；nextTick：消息渲染后滚到底部；onUnmounted：清理轮询
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 // ElMessage：添加好友、发送失败的轻提示；ElMessageBox：删除好友前二次确认
 import { ElMessage, ElMessageBox } from 'element-plus'
 // 好友与聊天数据来自全局 store，聊天室独立使用，不与祝福关联
@@ -44,6 +45,17 @@ import { chatConversationOpen } from '@/composables/useChatUi'
 
 const chat = useChatStore()
 const user = useUserStore()
+const route = useRoute()
+
+// 聊天室高度：部分移动端内嵌浏览器不支持 100dvh，会让容器退化为内容高度，
+// 输入框停在屏幕中间。改用可视视口高度，同时适配浏览器工具栏与软键盘。
+const chatHeight = ref('calc(100vh - 3.5rem)')
+// 顶栏高度 3.5rem：聊天室容器只占顶栏以下的剩余空间
+const CHAT_HEADER_HEIGHT = 56
+const syncChatHeight = () => {
+  const height = window.visualViewport?.height ?? window.innerHeight
+  if (height > 0) chatHeight.value = `${Math.max(0, Math.round(height - CHAT_HEADER_HEIGHT))}px`
+}
 
 // 聊天输入框
 const draft = ref('')
@@ -291,12 +303,30 @@ const handleVisibility = () => {
 
 // 进入页面：桌面端直接显示会话并标记已读；实时推送为主，30 秒轮询兜底
 onMounted(async () => {
+  syncChatHeight()
+  window.addEventListener('resize', syncChatHeight)
+  window.addEventListener('orientationchange', syncChatHeight)
+  window.visualViewport?.addEventListener('resize', syncChatHeight)
+
   const isDesktop = window.matchMedia('(min-width: 768px)').matches
   showChat.value = isDesktop
   await chat.load().catch(() => ElMessage.error('聊天数据加载失败，请稍后重试'))
   // 桌面端默认展示第一个会话：加载消息并标记已读；移动端等用户主动选择
-  if (isDesktop && chat.activeFriendId) await chat.selectFriend(chat.activeFriendId)
+  if (isDesktop && chat.activeFriendId) {
+    captureUnreadPosition(chat.activeFriendId)
+    await chat.selectFriend(chat.activeFriendId)
+  }
   await loadRequests()
+  // 通知跳转：好友申请直接打开申请弹窗，好友通过直接进入对应会话
+  if (route.query.requests === '1') requestVisible.value = true
+  const targetFriend = Number(route.query.friend)
+  if (
+    Number.isInteger(targetFriend) &&
+    targetFriend > 0 &&
+    chat.friends.some((friend) => friend.id === targetFriend)
+  ) {
+    await selectFriend(targetFriend)
+  }
   scrollToBottom()
   syncTimer = window.setInterval(syncNow, 30000)
   document.addEventListener('visibilitychange', handleVisibility)
@@ -319,8 +349,32 @@ onUnmounted(() => {
   stopRealtime?.()
   document.removeEventListener('visibilitychange', handleVisibility)
   wideScreenQuery.removeEventListener('change', syncWideScreen)
+  window.removeEventListener('resize', syncChatHeight)
+  window.removeEventListener('orientationchange', syncChatHeight)
+  window.visualViewport?.removeEventListener('resize', syncChatHeight)
   chatConversationOpen.value = false
 })
+
+// 历史消息分页：加载更早消息时保持当前滚动位置
+const loadingOlder = ref(false)
+const loadOlder = async () => {
+  const friendId = chat.activeFriendId
+  const el = messageListRef.value
+  if (!friendId || !el || loadingOlder.value) return
+
+  loadingOlder.value = true
+  const prevHeight = el.scrollHeight
+  const prevTop = el.scrollTop
+  try {
+    await chat.loadOlder(friendId)
+    await nextTick()
+    el.scrollTop = el.scrollHeight - prevHeight + prevTop
+  } catch {
+    ElMessage.error('更早的消息加载失败，请稍后重试')
+  } finally {
+    loadingOlder.value = false
+  }
+}
 
 // 切换会话：重置跟随标记并滚到底部；新消息仅在原本贴底时跟随，避免打断回看
 let followNextBatch = true
@@ -337,6 +391,8 @@ watch(
   () => chat.activeMessages.length,
   async (next, prev) => {
     if (next === prev) return
+    // 加载更早消息会改变列表长度，此时由 loadOlder 自行恢复滚动位置
+    if (loadingOlder.value) return
     if (followNextBatch || isNearBottom()) {
       followNextBatch = false
       await scrollToBottom()
@@ -348,6 +404,7 @@ watch(
 
 // 选择好友：打开会话并清掉这个好友的未读；桌面端顺带聚焦输入框
 const selectFriend = async (id: number) => {
+  captureUnreadPosition(id)
   await chat.selectFriend(id).catch(() => undefined)
   chat.markRead(id)
   showChat.value = true
@@ -412,7 +469,27 @@ watch(
   },
 )
 
-// 发送文本：Enter 发送，Shift+Enter 换行；带引用时一并提交
+// 进入会话前记录已读位置：进入后服务端会立刻标记已读，不能再用最新值计算分割线
+const dividerReadMap = ref<Record<number, number>>({})
+const captureUnreadPosition = (friendId: number) => {
+  const lastRead = chat.friends.find((friend) => friend.id === friendId)?.lastReadId ?? 0
+  dividerReadMap.value = { ...dividerReadMap.value, [friendId]: lastRead }
+}
+
+// 会话内未读分割线：定位最后已读之后第一条对方消息
+const unreadDividerId = computed(() => {
+  const friendId = chat.activeFriendId
+  if (friendId === null) return null
+  const lastRead = dividerReadMap.value[friendId]
+  if (lastRead === undefined) return null
+  return (
+    chat.activeMessages.find(
+      (message) => message.id > lastRead && !message.revoked && !chat.isMine(message),
+    )?.id ?? null
+  )
+})
+
+// 发送消息：Enter 发送，Shift+Enter 换行；带引用时一并提交
 const send = async () => {
   const text = draft.value.trim()
   if (!text || !chat.activeFriend) return
@@ -426,6 +503,16 @@ const send = async () => {
   replyTarget.value = null
   if (chat.activeFriendId !== null) delete drafts.value[chat.activeFriendId]
   scrollToBottom()
+}
+
+// 重试失败消息：沿用原 clientId，成功后由服务端消息替换本地气泡
+const retry = async (message: ChatMessage) => {
+  try {
+    await chat.retryMessage(message)
+    scrollToBottom()
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '重试失败，请稍后再试')
+  }
 }
 
 // 发送贴纸
@@ -742,7 +829,7 @@ const rejectRequest = async (request: FriendRequestDto) => {
 
 <template>
   <!-- 聊天室应用壳：占满视口剩余高度，三栏布局（会话栏 / 会话面板 / 宽屏资料栏），无页脚 -->
-  <div class="flex h-[calc(100dvh-3.5rem)] min-h-0 bg-canvas">
+  <div class="flex min-h-0 bg-canvas" :style="{ height: chatHeight }">
     <!-- 会话栏 -->
     <aside
       class="flex w-full shrink-0 flex-col border-line bg-surface md:w-80 md:border-r"
@@ -990,6 +1077,21 @@ const rejectRequest = async (request: FriendRequestDto) => {
               </div>
             </div>
 
+            <!-- 历史消息：有更早记录时显示入口，加载时保持当前位置 -->
+            <div
+              v-if="chat.activeFriend && chat.hasMore(chat.activeFriend.id)"
+              class="flex justify-center pb-1"
+            >
+              <button
+                type="button"
+                class="cursor-pointer rounded-full bg-surface px-3 py-1 text-[11px] text-ink-500 ring-1 ring-line transition hover:bg-canvas hover:text-accent-strong disabled:cursor-default disabled:opacity-50"
+                :disabled="loadingOlder"
+                @click="loadOlder"
+              >
+                {{ loadingOlder ? '加载中…' : '加载更早消息' }}
+              </button>
+            </div>
+
             <template v-for="group in messageGroups" :key="group.date">
               <!-- 日期分隔胶囊 -->
               <div class="flex justify-center pt-1">
@@ -1000,155 +1102,183 @@ const rejectRequest = async (request: FriendRequestDto) => {
                 </span>
               </div>
 
-              <div
-                v-for="message in group.messages"
-                :key="message.id"
-                :data-mid="message.id"
-                class="group flex scroll-mt-4 items-start gap-2.5 rounded-2xl px-1 py-0.5 transition"
-                :class="[
-                  chat.isMine(message) ? 'flex-row-reverse' : 'flex-row',
-                  highlightId === message.id ? 'bg-accent-soft/50 ring-1 ring-accent/25' : '',
-                ]"
-                @click="activeMessageId = activeMessageId === message.id ? null : message.id"
-              >
-                <el-avatar
-                  :size="30"
-                  :src="chat.isMine(message) ? user.profile.avatar || undefined : undefined"
-                  :alt="chat.isMine(message) ? '我' : chat.activeFriend.name"
-                  :class="chat.isMine(message) ? 'avatar-mine shrink-0' : 'avatar-peer shrink-0'"
-                >
-                  {{ chat.isMine(message) ? myInitial : chat.activeFriend.name.slice(0, 1) }}
-                </el-avatar>
+              <template v-for="message in group.messages" :key="message.id">
+                <!-- 未读分割线：只在该会话首次进入时出现 -->
                 <div
-                  class="max-w-3/4"
-                  :class="chat.isMine(message) ? 'items-end text-right' : 'items-start'"
+                  v-if="message.id === unreadDividerId"
+                  class="flex items-center gap-3 py-1 text-[11px] text-ink-400"
                 >
-                  <!-- 快捷操作：悬停或点击消息时显示；已撤回消息无任何操作 -->
-                  <div
-                    v-if="!message.revoked"
-                    class="mb-1 flex flex-wrap items-center gap-0.5 transition-opacity"
-                    :class="[
-                      chat.isMine(message) ? 'justify-end' : 'justify-start',
-                      activeMessageId === message.id
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover:opacity-100',
-                    ]"
+                  <span class="h-px flex-1 bg-line"></span>
+                  <span class="shrink-0 rounded-full bg-surface px-2 py-0.5 ring-1 ring-line">
+                    以下是新消息
+                  </span>
+                  <span class="h-px flex-1 bg-line"></span>
+                </div>
+
+                <div
+                  :data-mid="message.id"
+                  class="group flex scroll-mt-4 items-start gap-2.5 rounded-2xl px-1 py-0.5 transition"
+                  :class="[
+                    chat.isMine(message) ? 'flex-row-reverse' : 'flex-row',
+                    highlightId === message.id ? 'bg-accent-soft/50 ring-1 ring-accent/25' : '',
+                  ]"
+                  @click="activeMessageId = activeMessageId === message.id ? null : message.id"
+                >
+                  <el-avatar
+                    :size="30"
+                    :src="chat.isMine(message) ? user.profile.avatar || undefined : undefined"
+                    :alt="chat.isMine(message) ? '我' : chat.activeFriend.name"
+                    :class="chat.isMine(message) ? 'avatar-mine shrink-0' : 'avatar-peer shrink-0'"
                   >
+                    {{ chat.isMine(message) ? myInitial : chat.activeFriend.name.slice(0, 1) }}
+                  </el-avatar>
+                  <div
+                    class="max-w-3/4"
+                    :class="chat.isMine(message) ? 'items-end text-right' : 'items-start'"
+                  >
+                    <!-- 快捷操作：悬停或点击消息时显示；已撤回与发送失败的消息不显示 -->
                     <div
-                      class="flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 shadow-sm"
+                      v-if="!message.revoked && message.status !== 'failed'"
+                      class="mb-1 flex flex-wrap items-center gap-0.5 transition-opacity"
+                      :class="[
+                        chat.isMine(message) ? 'justify-end' : 'justify-start',
+                        activeMessageId === message.id
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100',
+                      ]"
                     >
-                      <button
-                        v-for="emoji in REACTION_EMOJIS"
-                        :key="emoji"
-                        type="button"
-                        class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-sm leading-none transition hover:scale-110 hover:bg-canvas"
-                        :title="`回应 ${emoji}`"
-                        @click.stop="toggleReaction(message, emoji)"
+                      <div
+                        class="flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 shadow-sm"
                       >
-                        {{ emoji }}
-                      </button>
-                      <span class="mx-0.5 h-3.5 w-px bg-line"></span>
-                      <button
-                        v-if="!message.revoked"
-                        type="button"
-                        class="cursor-pointer rounded-full px-1.5 text-[11px] leading-5 text-ink-500 transition hover:text-accent-strong"
-                        @click.stop="startReply(message)"
-                      >
-                        回复
-                      </button>
-                      <button
-                        v-if="canRevoke(message)"
-                        type="button"
-                        class="cursor-pointer rounded-full px-1.5 text-[11px] leading-5 text-ink-500 transition hover:text-accent-strong"
-                        @click.stop="revoke(message)"
-                      >
-                        撤回
-                      </button>
+                        <button
+                          v-for="emoji in REACTION_EMOJIS"
+                          :key="emoji"
+                          type="button"
+                          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-sm leading-none transition hover:scale-110 hover:bg-canvas"
+                          :title="`回应 ${emoji}`"
+                          @click.stop="toggleReaction(message, emoji)"
+                        >
+                          {{ emoji }}
+                        </button>
+                        <span class="mx-0.5 h-3.5 w-px bg-line"></span>
+                        <button
+                          v-if="!message.revoked"
+                          type="button"
+                          class="cursor-pointer rounded-full px-1.5 text-[11px] leading-5 text-ink-500 transition hover:text-accent-strong"
+                          @click.stop="startReply(message)"
+                        >
+                          回复
+                        </button>
+                        <button
+                          v-if="canRevoke(message)"
+                          type="button"
+                          class="cursor-pointer rounded-full px-1.5 text-[11px] leading-5 text-ink-500 transition hover:text-accent-strong"
+                          @click.stop="revoke(message)"
+                        >
+                          撤回
+                        </button>
+                      </div>
                     </div>
-                  </div>
 
-                  <!-- 已撤回：占位提示 -->
-                  <div
-                    v-if="message.revoked"
-                    class="inline-block rounded-full border border-line bg-surface px-3 py-1.5 text-xs text-ink-400"
-                  >
-                    <span class="italic">消息已撤回</span>
-                  </div>
-
-                  <!-- 贴纸：放大展示，双击回应；引用摘要放在表情上方 -->
-                  <template v-else-if="message.kind === 'sticker'">
-                    <button
-                      v-if="message.replyTo"
-                      type="button"
-                      class="mb-1 block w-full cursor-pointer rounded-lg border-l-2 border-ink-300 bg-canvas px-2 py-1 text-left text-[11px] text-ink-500 transition hover:opacity-80"
-                      @click.stop="scrollToMessage(message.replyTo.id)"
-                    >
-                      <span class="mr-1 font-medium">
-                        {{
-                          message.replyTo.senderId === user.serverUser?.id
-                            ? '我'
-                            : chat.activeFriend?.name
-                        }}
-                      </span>
-                      <span class="line-clamp-2">{{ replyPreviewText(message.replyTo) }}</span>
-                    </button>
+                    <!-- 已撤回：占位提示 -->
                     <div
-                      class="sticker-emoji text-5xl leading-none"
+                      v-if="message.revoked"
+                      class="inline-block rounded-full border border-line bg-surface px-3 py-1.5 text-xs text-ink-400"
+                    >
+                      <span class="italic">消息已撤回</span>
+                    </div>
+
+                    <!-- 贴纸：放大展示，双击回应；引用摘要放在表情上方 -->
+                    <template v-else-if="message.kind === 'sticker'">
+                      <button
+                        v-if="message.replyTo"
+                        type="button"
+                        class="mb-1 block w-full cursor-pointer rounded-lg border-l-2 border-ink-300 bg-canvas px-2 py-1 text-left text-[11px] text-ink-500 transition hover:opacity-80"
+                        @click.stop="scrollToMessage(message.replyTo.id)"
+                      >
+                        <span class="mr-1 font-medium">
+                          {{
+                            message.replyTo.senderId === user.serverUser?.id
+                              ? '我'
+                              : chat.activeFriend?.name
+                          }}
+                        </span>
+                        <span class="line-clamp-2">{{ replyPreviewText(message.replyTo) }}</span>
+                      </button>
+                      <div
+                        class="sticker-emoji text-5xl leading-none"
+                        title="双击回应 ❤️"
+                        @dblclick.stop="toggleReaction(message, '❤️')"
+                      >
+                        {{ message.content }}
+                      </div>
+                    </template>
+
+                    <!-- 文本 / 图片气泡 -->
+                    <div
+                      v-else
+                      class="rounded-2xl text-sm wrap-break-word whitespace-pre-wrap"
+                      :class="[
+                        chat.isMine(message)
+                          ? 'rounded-br-md bg-ink-800 text-white'
+                          : 'rounded-bl-md border border-line bg-surface text-ink-800',
+                        message.kind === 'image' ? 'p-1.5' : 'px-3.5 py-2.5',
+                        message.status === 'failed' ? 'ring-1 ring-rose-300' : '',
+                      ]"
                       title="双击回应 ❤️"
                       @dblclick.stop="toggleReaction(message, '❤️')"
                     >
-                      {{ message.content }}
-                    </div>
-                  </template>
-
-                  <!-- 文本 / 图片气泡 -->
-                  <div
-                    v-else
-                    class="rounded-2xl text-sm wrap-break-word whitespace-pre-wrap"
-                    :class="[
-                      chat.isMine(message)
-                        ? 'rounded-br-md bg-ink-800 text-white'
-                        : 'rounded-bl-md border border-line bg-surface text-ink-800',
-                      message.kind === 'image' ? 'p-1.5' : 'px-3.5 py-2.5',
-                    ]"
-                    title="双击回应 ❤️"
-                    @dblclick.stop="toggleReaction(message, '❤️')"
-                  >
-                    <!-- 引用摘要：点击定位到原消息 -->
-                    <button
-                      v-if="message.replyTo"
-                      type="button"
-                      class="mb-1.5 block w-full cursor-pointer rounded-lg border-l-2 px-2 py-1 text-left text-[11px] transition hover:opacity-80"
-                      :class="
-                        chat.isMine(message)
-                          ? 'border-white/25 bg-white/10 text-white/85'
-                          : 'border-ink-300 bg-canvas text-ink-500'
-                      "
-                      @click.stop="scrollToMessage(message.replyTo.id)"
-                    >
-                      <span class="mr-1 font-medium">
-                        {{
-                          message.replyTo.senderId === user.serverUser?.id
-                            ? '我'
-                            : chat.activeFriend?.name
-                        }}
-                      </span>
-                      <span class="line-clamp-2">{{ replyPreviewText(message.replyTo) }}</span>
-                    </button>
-
-                    <!-- 图片消息：附带的文字说明显示在图片下方 -->
-                    <template v-if="message.kind === 'image' && message.imageUrl">
-                      <el-image
-                        :src="message.imageUrl"
-                        :preview-src-list="[message.imageUrl]"
-                        fit="cover"
-                        preview-teleported
-                        class="max-h-60 max-w-60 rounded-xl"
-                      />
-                      <span
-                        v-if="message.content"
-                        class="block px-2 pt-1 text-left text-sm wrap-break-word whitespace-pre-wrap"
+                      <!-- 引用摘要：点击定位到原消息 -->
+                      <button
+                        v-if="message.replyTo"
+                        type="button"
+                        class="mb-1.5 block w-full cursor-pointer rounded-lg border-l-2 px-2 py-1 text-left text-[11px] transition hover:opacity-80"
+                        :class="
+                          chat.isMine(message)
+                            ? 'border-white/25 bg-white/10 text-white/85'
+                            : 'border-ink-300 bg-canvas text-ink-500'
+                        "
+                        @click.stop="scrollToMessage(message.replyTo.id)"
                       >
+                        <span class="mr-1 font-medium">
+                          {{
+                            message.replyTo.senderId === user.serverUser?.id
+                              ? '我'
+                              : chat.activeFriend?.name
+                          }}
+                        </span>
+                        <span class="line-clamp-2">{{ replyPreviewText(message.replyTo) }}</span>
+                      </button>
+
+                      <!-- 图片消息：附带的文字说明显示在图片下方 -->
+                      <template v-if="message.kind === 'image' && message.imageUrl">
+                        <el-image
+                          :src="message.imageUrl"
+                          :preview-src-list="[message.imageUrl]"
+                          fit="cover"
+                          preview-teleported
+                          class="max-h-60 max-w-60 rounded-xl"
+                        />
+                        <span
+                          v-if="message.content"
+                          class="block px-2 pt-1 text-left text-sm wrap-break-word whitespace-pre-wrap"
+                        >
+                          <span
+                            v-for="(part, index) in contentParts(message.content)"
+                            :key="index"
+                            :class="
+                              part.mention
+                                ? chat.isMine(message)
+                                  ? 'font-semibold text-red-200'
+                                  : 'font-semibold text-accent-strong'
+                                : ''
+                            "
+                            >{{ part.text }}</span
+                          >
+                        </span>
+                      </template>
+                      <!-- 文本消息：@ 昵称高亮 -->
+                      <span v-else-if="message.kind === 'text'">
                         <span
                           v-for="(part, index) in contentParts(message.content)"
                           :key="index"
@@ -1162,90 +1292,87 @@ const rejectRequest = async (request: FriendRequestDto) => {
                           >{{ part.text }}</span
                         >
                       </span>
-                    </template>
-                    <!-- 文本消息：@ 昵称高亮 -->
-                    <span v-else-if="message.kind === 'text'">
-                      <span
-                        v-for="(part, index) in contentParts(message.content)"
-                        :key="index"
+                      <span v-else class="text-xs opacity-70">[图片]</span>
+                    </div>
+
+                    <!-- 表情回应：点击已回应可取消；已撤回消息不再展示回应入口 -->
+                    <div
+                      v-if="!message.revoked"
+                      class="mt-1 flex flex-wrap items-center gap-1"
+                      :class="chat.isMine(message) ? 'justify-end' : 'justify-start'"
+                    >
+                      <button
+                        v-for="reaction in message.reactions ?? []"
+                        :key="reaction.emoji"
+                        type="button"
+                        class="reaction-chip flex cursor-pointer items-center gap-0.5 rounded-full border bg-surface px-2 py-0.5 text-[11px] transition"
                         :class="
-                          part.mention
-                            ? chat.isMine(message)
-                              ? 'font-semibold text-red-200'
-                              : 'font-semibold text-accent-strong'
-                            : ''
+                          reaction.mine
+                            ? 'border-accent text-accent-strong'
+                            : 'border-line text-ink-500'
                         "
-                        >{{ part.text }}</span
+                        :title="reaction.mine ? '取消回应' : '回应'"
+                        @click.stop="toggleReaction(message, reaction.emoji)"
                       >
-                    </span>
-                    <span v-else class="text-xs opacity-70">[图片]</span>
-                  </div>
+                        <span>{{ reaction.emoji }}</span>
+                        <span v-if="reaction.count">{{ reaction.count }}</span>
+                      </button>
+                      <el-popover placement="top" trigger="click" :width="140">
+                        <template #reference>
+                          <button
+                            type="button"
+                            class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-xs text-ink-400 transition hover:text-ink-700"
+                            title="添加回应"
+                          >
+                            ＋
+                          </button>
+                        </template>
+                        <div class="flex justify-around">
+                          <button
+                            v-for="emoji in REACTION_EMOJIS"
+                            :key="emoji"
+                            type="button"
+                            class="cursor-pointer text-lg transition hover:scale-110"
+                            @click="toggleReaction(message, emoji)"
+                          >
+                            {{ emoji }}
+                          </button>
+                        </div>
+                      </el-popover>
+                    </div>
 
-                  <!-- 表情回应：点击已回应可取消；已撤回消息不再展示回应入口 -->
-                  <div
-                    v-if="!message.revoked"
-                    class="mt-1 flex flex-wrap items-center gap-1"
-                    :class="chat.isMine(message) ? 'justify-end' : 'justify-start'"
-                  >
-                    <button
-                      v-for="reaction in message.reactions ?? []"
-                      :key="reaction.emoji"
-                      type="button"
-                      class="reaction-chip flex cursor-pointer items-center gap-0.5 rounded-full border bg-surface px-2 py-0.5 text-[11px] transition"
-                      :class="
-                        reaction.mine
-                          ? 'border-accent text-accent-strong'
-                          : 'border-line text-ink-500'
-                      "
-                      :title="reaction.mine ? '取消回应' : '回应'"
-                      @click.stop="toggleReaction(message, reaction.emoji)"
+                    <!-- 时间 / @我 / 已读回执 -->
+                    <div
+                      class="mt-1 flex items-center gap-1.5 text-[11px] text-ink-400"
+                      :class="chat.isMine(message) ? 'justify-end' : 'justify-start'"
                     >
-                      <span>{{ reaction.emoji }}</span>
-                      <span v-if="reaction.count">{{ reaction.count }}</span>
-                    </button>
-                    <el-popover placement="top" trigger="click" :width="140">
-                      <template #reference>
-                        <button
-                          type="button"
-                          class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-xs text-ink-400 transition hover:text-ink-700"
-                          title="添加回应"
-                        >
-                          ＋
-                        </button>
+                      <span
+                        v-if="mentionedMe(message) && !message.revoked"
+                        class="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent-strong"
+                      >
+                        @我
+                      </span>
+                      <button
+                        v-if="message.status === 'failed'"
+                        type="button"
+                        class="cursor-pointer font-medium text-rose-500 hover:underline"
+                        @click.stop="retry(message)"
+                      >
+                        发送失败，点击重试
+                      </button>
+                      <span>{{ message.time }}</span>
+                      <template
+                        v-if="
+                          chat.isMine(message) && !message.revoked && message.status !== 'failed'
+                        "
+                      >
+                        <span v-if="message.read" class="font-medium text-accent-strong">已读</span>
+                        <span v-else class="text-ink-300">未读</span>
                       </template>
-                      <div class="flex justify-around">
-                        <button
-                          v-for="emoji in REACTION_EMOJIS"
-                          :key="emoji"
-                          type="button"
-                          class="cursor-pointer text-lg transition hover:scale-110"
-                          @click="toggleReaction(message, emoji)"
-                        >
-                          {{ emoji }}
-                        </button>
-                      </div>
-                    </el-popover>
-                  </div>
-
-                  <!-- 时间 / @我 / 已读回执 -->
-                  <div
-                    class="mt-1 flex items-center gap-1.5 text-[11px] text-ink-400"
-                    :class="chat.isMine(message) ? 'justify-end' : 'justify-start'"
-                  >
-                    <span
-                      v-if="mentionedMe(message) && !message.revoked"
-                      class="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent-strong"
-                    >
-                      @我
-                    </span>
-                    <span>{{ message.time }}</span>
-                    <template v-if="chat.isMine(message) && !message.revoked">
-                      <span v-if="message.read" class="font-medium text-accent-strong">已读</span>
-                      <span v-else class="text-ink-300">未读</span>
-                    </template>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </template>
             </template>
 
             <!-- 正在输入气泡：跟随在消息流末尾 -->

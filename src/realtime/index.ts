@@ -2,7 +2,7 @@
 // 业务 store 通过 onRealtime 订阅事件，按类型增量更新各自的本地数据。
 export interface RealtimeEvent {
   // sync 是本地合成的伪事件：每次连接建立后触发，用于补齐断线期间的数据
-  type: 'wish' | 'album' | 'chat' | 'friend' | 'sync'
+  type: 'wish' | 'album' | 'chat' | 'friend' | 'notification' | 'sync'
   // typing / nudge 只做即时广播，不落库
   action: 'created' | 'updated' | 'deleted' | 'revoked' | 'read' | 'typing' | 'nudge'
   actor?: number | null

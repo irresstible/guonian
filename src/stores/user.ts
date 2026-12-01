@@ -11,6 +11,7 @@ import {
   uploadAvatar as uploadAvatarRequest,
 } from '@/api/auth'
 import type { AuthUser } from '@/api/auth'
+import { ApiRequestError } from '@/api/http'
 import { clearAccount, readProfile, rememberKnownUser } from '@/utils/userCache'
 import type { UserProfile } from '@/types'
 
@@ -48,7 +49,8 @@ export const useUserStore = defineStore('user', () => {
     rememberKnownUser(user.account, user.nickname)
   }
 
-  // 启动时恢复会话：访问令牌过期会自动用刷新令牌续期，失败则视为未登录
+  // 启动时恢复会话：访问令牌过期会自动用刷新令牌续期。
+  // 只有 401 才判定为未登录；弱网/服务端异常时保留重试机会，避免移动端被误判为掉线。
   let readyPromise: Promise<void> | null = null
   const ensureReady = (): Promise<void> => {
     if (!readyPromise) {
@@ -56,8 +58,12 @@ export const useUserStore = defineStore('user', () => {
         try {
           const { user } = await fetchMe()
           applySession(user)
-        } catch {
-          applySession(null)
+        } catch (error) {
+          if (error instanceof ApiRequestError && error.status === 401) {
+            applySession(null)
+            return
+          }
+          readyPromise = null
         }
       })()
     }

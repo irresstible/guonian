@@ -4,6 +4,7 @@ import type { AppEnv, AuthUser } from '../lib/env'
 import { ApiError } from '../lib/errors'
 import { deleteImages, getImage, putImage } from '../lib/storage'
 import { cachedJson } from '../lib/cache'
+import { notify } from '../lib/notifications'
 import { broadcast } from '../lib/realtime'
 import { optionalAuth, requireAuth } from '../middleware/auth'
 
@@ -12,6 +13,9 @@ const photos = new Hono<AppEnv>()
 const MAX_DESCRIPTION_LENGTH = 60
 const MAX_COMMENT_LENGTH = 200
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024
+const MAX_THUMB_BYTES = 1024 * 1024
+const DEFAULT_PAGE_SIZE = 24
+const MAX_PAGE_SIZE = 48
 const PHOTO_TYPES: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -24,6 +28,7 @@ interface PhotoRow {
   created_at: string
   owner_id: number | null
   account: string | null
+  thumb_key?: string | null
   like_count?: number
 }
 
@@ -49,37 +54,122 @@ interface CommentRow {
 }
 
 // 游客可读：相册列表（走边缘缓存）；登录用户额外返回自己的喜欢状态
+// 使用 id 游标分页，客户端只加载当前页，避免照片多时一次性返回全部数据
 photos.get('/', optionalAuth, async (c) => {
   const viewer = c.get('user') as AuthUser | undefined
 
-  const produce = async () => {
-    const { results } = await c.env.DB.prepare(
-      `SELECT p.id, p.description, p.created_at, p.owner_id, u.account,
-              (SELECT COUNT(*) FROM photo_likes l WHERE l.photo_id = p.id) AS like_count
-       FROM photos p LEFT JOIN users u ON u.id = p.owner_id
-       ORDER BY p.id DESC`,
-    ).all<PhotoRow>()
+  const rawLimit = Number(c.req.query('limit'))
+  const limit = Number.isInteger(rawLimit)
+    ? Math.min(Math.max(rawLimit, 1), MAX_PAGE_SIZE)
+    : DEFAULT_PAGE_SIZE
+  const rawBefore = Number(c.req.query('before'))
+  const before = Number.isInteger(rawBefore) && rawBefore > 0 ? rawBefore : null
 
+  const produce = async () => {
+    const { results } = before
+      ? await c.env.DB.prepare(
+          `SELECT p.id, p.description, p.created_at, p.owner_id, p.thumb_key, u.account,
+                  (SELECT COUNT(*) FROM photo_likes l WHERE l.photo_id = p.id) AS like_count
+           FROM photos p LEFT JOIN users u ON u.id = p.owner_id
+           WHERE p.id < ?
+           ORDER BY p.id DESC LIMIT ?`,
+        )
+          .bind(before, limit + 1)
+          .all<PhotoRow>()
+      : await c.env.DB.prepare(
+          `SELECT p.id, p.description, p.created_at, p.owner_id, p.thumb_key, u.account,
+                  (SELECT COUNT(*) FROM photo_likes l WHERE l.photo_id = p.id) AS like_count
+           FROM photos p LEFT JOIN users u ON u.id = p.owner_id
+           ORDER BY p.id DESC LIMIT ?`,
+        )
+          .bind(limit + 1)
+          .all<PhotoRow>()
+
+    const hasMore = results.length > limit
+    const page = results.slice(0, limit)
+    const totalRow = await c.env.DB.prepare('SELECT COUNT(*) AS total FROM photos').first<{
+      total: number
+    }>()
     const likedIds = await loadLikedIds(
       c.env.DB,
-      results.map((r) => r.id),
+      page.map((r) => r.id),
       viewer?.id,
     )
     const commentMap = await loadComments(
       c.env.DB,
-      results.map((r) => r.id),
+      page.map((r) => r.id),
     )
 
     return c.json({
       ok: true,
-      photos: results.map((row) =>
+      photos: page.map((row) =>
         toPhotoDto(row, likedIds.has(row.id), commentMap.get(row.id) ?? []),
       ),
+      hasMore,
+      total: totalRow?.total ?? 0,
+      nextCursor: hasMore ? (page[page.length - 1]?.id ?? null) : null,
     })
   }
 
   // 登录响应包含个人喜欢状态，不能命中公共缓存
   return viewer ? produce() : cachedJson(c, produce)
+})
+
+// 我的照片：用户中心使用，返回当前账号上传的全部照片（上限 500 张）
+photos.get('/mine', requireAuth, async (c) => {
+  const { id: userId } = c.get('user')
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.id, p.description, p.created_at, p.owner_id, p.thumb_key, u.account,
+            (SELECT COUNT(*) FROM photo_likes l WHERE l.photo_id = p.id) AS like_count
+     FROM photos p LEFT JOIN users u ON u.id = p.owner_id
+     WHERE p.owner_id = ?
+     ORDER BY p.id DESC LIMIT 500`,
+  )
+    .bind(userId)
+    .all<PhotoRow>()
+
+  const likedIds = await loadLikedIds(
+    c.env.DB,
+    results.map((r) => r.id),
+    userId,
+  )
+  const commentMap = await loadComments(
+    c.env.DB,
+    results.map((r) => r.id),
+  )
+
+  return c.json({
+    ok: true,
+    photos: results.map((row) =>
+      toPhotoDto(row, likedIds.has(row.id), commentMap.get(row.id) ?? []),
+    ),
+    total: results.length,
+  })
+})
+
+// 单张照片：通知与搜索的深链回跳使用；目标照片不在已加载分页时按 id 拉取
+photos.get('/:id', optionalAuth, async (c) => {
+  const viewer = c.get('user') as AuthUser | undefined
+  const photoId = parseId(c.req.param('id'))
+
+  const row = await c.env.DB.prepare(
+    `SELECT p.id, p.description, p.created_at, p.owner_id, p.thumb_key, u.account,
+            (SELECT COUNT(*) FROM photo_likes l WHERE l.photo_id = p.id) AS like_count
+     FROM photos p LEFT JOIN users u ON u.id = p.owner_id
+     WHERE p.id = ?`,
+  )
+    .bind(photoId)
+    .first<PhotoRow>()
+
+  if (!row) throw new ApiError(404, 'PHOTO_NOT_FOUND', '照片不存在或已被删除')
+
+  const likedIds = await loadLikedIds(c.env.DB, [photoId], viewer?.id)
+  const commentMap = await loadComments(c.env.DB, [photoId])
+  return c.json({
+    ok: true,
+    photo: toPhotoDto(row, likedIds.has(photoId), commentMap.get(photoId) ?? []),
+  })
 })
 
 // 上传照片：登录用户可用，图片二进制存 KV，D1 只存键与 MIME
@@ -104,19 +194,32 @@ photos.post('/', requireAuth, async (c) => {
     throw new ApiError(400, 'VALIDATION_ERROR', '仅支持 JPG、PNG 或 WebP 图片')
   }
   const description = normalizeDescription(form.get('description'))
+  // 缩略图由客户端生成并随原图一起上传；老客户端不带 thumb 时降级使用原图
+  const thumb = form.get('thumb')
+  if (thumb instanceof File) {
+    if (thumb.size === 0 || thumb.size > MAX_THUMB_BYTES) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '缩略图大小需在 1MB 以内')
+    }
+    if (!PHOTO_TYPES[thumb.type]) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '缩略图仅支持 JPG、PNG 或 WebP')
+    }
+  }
 
   const bytes = await file.arrayBuffer()
   const storageKey = await putImage(c.env, 'photo', bytes)
+  const thumbBytes = thumb instanceof File ? await thumb.arrayBuffer() : null
+  const thumbKey = thumbBytes ? await putImage(c.env, 'photo-thumb', thumbBytes) : null
+  const thumbMime = thumb instanceof File ? thumb.type : null
   const row = await c.env.DB.prepare(
-    `INSERT INTO photos (owner_id, storage_key, content_mime, description)
-     VALUES (?, ?, ?, ?)
-     RETURNING id, description, created_at, owner_id`,
+    `INSERT INTO photos (owner_id, storage_key, content_mime, thumb_key, thumb_mime, description)
+     VALUES (?, ?, ?, ?, ?, ?)
+     RETURNING id, description, created_at, owner_id, thumb_key`,
   )
-    .bind(userId, storageKey, file.type, description)
+    .bind(userId, storageKey, file.type, thumbKey, thumbMime, description)
     .first<Omit<PhotoRow, 'account'>>()
 
   if (!row) {
-    await deleteImages(c.env, [storageKey])
+    await deleteImages(c.env, [storageKey, thumbKey])
     throw new ApiError(500, 'INTERNAL', '照片保存失败')
   }
   broadcast(c, { type: 'album', action: 'created', actor: userId })
@@ -140,7 +243,7 @@ photos.patch('/:id', requireAuth, async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT p.id, p.description, p.created_at, p.owner_id, u.account,
+    `SELECT p.id, p.description, p.created_at, p.owner_id, p.thumb_key, u.account,
             (SELECT COUNT(*) FROM photo_likes l WHERE l.photo_id = p.id) AS like_count
      FROM photos p LEFT JOIN users u ON u.id = p.owner_id
      WHERE p.id = ?`,
@@ -164,12 +267,12 @@ photos.patch('/:id', requireAuth, async (c) => {
 
 // 喜欢照片：同一用户再次请求即取消
 photos.post('/:id/likes', requireAuth, async (c) => {
-  const { id: userId } = c.get('user')
+  const { id: userId, account } = c.get('user')
   const photoId = parseId(c.req.param('id'))
 
-  const photo = await c.env.DB.prepare('SELECT id FROM photos WHERE id = ?')
+  const photo = await c.env.DB.prepare('SELECT id, owner_id FROM photos WHERE id = ?')
     .bind(photoId)
-    .first<{ id: number }>()
+    .first<{ id: number; owner_id: number | null }>()
   if (!photo) throw new ApiError(404, 'PHOTO_NOT_FOUND', '照片不存在')
 
   const existing = await c.env.DB.prepare(
@@ -196,6 +299,20 @@ photos.post('/:id/likes', requireAuth, async (c) => {
   )
     .bind(photoId)
     .first<{ total: number }>()
+
+  // 只在新喜欢时通知照片作者，取消喜欢不打扰
+  if (liked && photo.owner_id) {
+    await notify(c, {
+      userId: photo.owner_id,
+      actorId: userId,
+      actorName: account,
+      type: 'photo_like',
+      targetType: 'photo',
+      targetId: photoId,
+      preview: '赞了你的照片',
+    })
+  }
+
   broadcast(c, { type: 'album', action: 'updated', actor: userId })
   return c.json({ ok: true, liked, likeCount: countRow?.total ?? 0 })
 })
@@ -206,9 +323,9 @@ photos.post('/:id/comments', requireAuth, async (c) => {
   const photoId = parseId(c.req.param('id'))
   const content = await readComment(c)
 
-  const photo = await c.env.DB.prepare('SELECT id FROM photos WHERE id = ?')
+  const photo = await c.env.DB.prepare('SELECT id, owner_id FROM photos WHERE id = ?')
     .bind(photoId)
-    .first<{ id: number }>()
+    .first<{ id: number; owner_id: number | null }>()
   if (!photo) throw new ApiError(404, 'PHOTO_NOT_FOUND', '照片不存在')
 
   const profile = await c.env.DB.prepare(
@@ -227,6 +344,19 @@ photos.post('/:id/comments', requireAuth, async (c) => {
     .first<{ id: number; content: string; created_at: string }>()
 
   if (!row) throw new ApiError(500, 'INTERNAL', '评论发布失败')
+
+  if (photo.owner_id) {
+    await notify(c, {
+      userId: photo.owner_id,
+      actorId: userId,
+      actorName: name,
+      type: 'photo_comment',
+      targetType: 'photo',
+      targetId: photoId,
+      preview: content.slice(0, 60),
+    })
+  }
+
   broadcast(c, { type: 'album', action: 'updated', actor: userId })
   return c.json(
     {
@@ -270,10 +400,10 @@ photos.delete('/:id', requireAuth, async (c) => {
   const photoId = parseId(c.req.param('id'))
 
   const owner = await c.env.DB.prepare(
-    'SELECT storage_key FROM photos WHERE id = ? AND owner_id = ?',
+    'SELECT storage_key, thumb_key FROM photos WHERE id = ? AND owner_id = ?',
   )
     .bind(photoId, userId)
-    .first<{ storage_key: string | null }>()
+    .first<{ storage_key: string | null; thumb_key: string | null }>()
   if (!owner) {
     throw new ApiError(404, 'PHOTO_NOT_FOUND', '照片不存在或无权删除')
   }
@@ -283,9 +413,35 @@ photos.delete('/:id', requireAuth, async (c) => {
     .run()
   await c.env.DB.prepare('DELETE FROM photo_likes WHERE photo_id = ?').bind(photoId).run()
   await c.env.DB.prepare('DELETE FROM photo_comments WHERE photo_id = ?').bind(photoId).run()
-  await deleteImages(c.env, [owner.storage_key])
+  await deleteImages(c.env, [owner.storage_key, owner.thumb_key])
   broadcast(c, { type: 'album', action: 'deleted', actor: userId })
   return c.json({ ok: true })
+})
+
+// 缩略图：列表使用小图；历史照片没有缩略图时回退到原图
+photos.get('/:id/thumb', async (c) => {
+  const photoId = parseId(c.req.param('id'))
+  const row = await c.env.DB.prepare(
+    'SELECT storage_key, content_mime, thumb_key, thumb_mime FROM photos WHERE id = ?',
+  )
+    .bind(photoId)
+    .first<{
+      storage_key: string | null
+      content_mime: string | null
+      thumb_key: string | null
+      thumb_mime: string | null
+    }>()
+
+  const key = row?.thumb_key ?? row?.storage_key ?? null
+  const mime = row?.thumb_key ? row.thumb_mime : row?.content_mime
+  const bytes = await getImage(c.env, key)
+  if (!bytes || !mime) throw new ApiError(404, 'PHOTO_NOT_FOUND', '照片不存在')
+
+  const headers = new Headers({
+    'content-type': mime,
+    'cache-control': 'public, max-age=31536000, immutable',
+  })
+  return new Response(bytes, { headers })
 })
 
 // 公开读取图片：游客浏览与下载都走这里
@@ -316,6 +472,7 @@ function toPhotoDto(
     ownerId: row.owner_id,
     owner: row.account,
     url: `/api/v1/photos/${row.id}/file`,
+    thumbUrl: row.thumb_key ? `/api/v1/photos/${row.id}/thumb` : null,
     likeCount: row.like_count ?? 0,
     liked,
     comments,

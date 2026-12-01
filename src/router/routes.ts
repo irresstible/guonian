@@ -32,6 +32,13 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: '相册' },
   },
   {
+    path: '/search',
+    name: 'search',
+    component: () => import('@/views/SearchView.vue'),
+    // 全局搜索公开祝福与照片，游客也可使用
+    meta: { title: '搜索' },
+  },
+  {
     path: '/user',
     name: 'user',
     component: () => import('@/views/UserCentre.vue'),

@@ -60,7 +60,7 @@ const emit = defineEmits<{
         @click="emit('open', photo)"
       >
         <img
-          :src="photo.url"
+          :src="photo.thumbUrl || photo.url"
           :alt="photo.description || '相册照片'"
           loading="lazy"
           decoding="async"

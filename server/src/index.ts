@@ -8,7 +8,9 @@ import { ApiError, errorResponse } from './lib/errors'
 import auth from './routes/auth'
 import avatars from './routes/avatars'
 import chat from './routes/chat'
+import notifications from './routes/notifications'
 import photos from './routes/photos'
+import search from './routes/search'
 import realtime from './routes/realtime'
 import wishes from './routes/wishes'
 import { ChatRoom } from './durable/ChatRoom'
@@ -28,7 +30,9 @@ app.get('/api/v1/health', (c) =>
 // 业务路由统一挂载，具体路径由各模块内部再细分
 app.route('/api/v1/auth', auth)
 app.route('/api/v1/avatars', avatars)
+app.route('/api/v1/notifications', notifications)
 app.route('/api/v1/photos', photos)
+app.route('/api/v1/search', search)
 app.route('/api/v1', chat)
 app.route('/api/v1/realtime', realtime)
 app.route('/api/v1/wishes', wishes)

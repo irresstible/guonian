@@ -13,6 +13,13 @@ import { useChatStore } from '@/stores/chat'
 import { compressImageToBlob } from '@/utils/image'
 // 接口错误：展示后端返回的具体原因（如文件过大、格式不支持）
 import { ApiRequestError } from '@/api/http'
+// 登录设备：查看并退出其他已登录设备
+import {
+  fetchAuthSessions,
+  revokeAuthSession,
+  revokeOtherAuthSessions,
+} from '@/api/auth'
+import type { AuthSession } from '@/api/auth'
 // 我的回复：用户中心「我的回复」分段
 import { fetchMyReplies } from '@/api/wish'
 import type { MyReplyDto } from '@/api/wish'
@@ -32,9 +39,10 @@ const chat = useChatStore()
 onMounted(async () => {
   wishStore.loadMine(true).catch(() => ElMessage.error('祝福加载失败，请稍后重试'))
   loadMyReplies()
+  loadSessions()
   chat.load().catch(() => undefined)
   try {
-    await album.load()
+    await album.loadMine(true)
   } catch {
     ElMessage.error('照片加载失败，请稍后重试')
   }
@@ -72,7 +80,7 @@ const initial = computed(() => displayName.value.slice(0, 1))
 // 只展示当前账号发布的祝福：来自独立接口，不受许愿墙分页影响
 const myWishes = computed(() => wishStore.myWishes)
 // 我的相册：只看本人上传的照片
-const myPhotos = computed(() => album.photos.filter((photo) => photo.owner === user.account))
+const myPhotos = computed(() => album.myPhotos)
 
 // 分段导航：数量实时跟随数据变化
 const segments = computed(() => [
@@ -280,7 +288,8 @@ const handlePhotoChange = async (uploadFile: UploadFile) => {
       return
     }
     // 默认用文件名（去掉扩展名）作为描述；服务端记录上传者，用于后续编辑/删除
-    await album.addPhoto(blob, raw.name.replace(/\.[^.]+$/, ''), 'photo.jpg')
+    const thumb = await compressImageToBlob(raw, { maxEdge: 640, quality: 0.7 })
+    await album.addPhoto(blob, raw.name.replace(/\.[^.]+$/, ''), 'photo.jpg', undefined, thumb)
     ElMessage.success('上传成功')
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : '照片上传失败，请稍后重试')
@@ -398,6 +407,95 @@ const submitPasswordChange = async () => {
     changingPassword.value = false
   }
 }
+
+// ---------- 登录设备 ----------
+const sessions = ref<AuthSession[]>([])
+const sessionsLoading = ref(false)
+
+const loadSessions = async () => {
+  if (!user.isLoggedIn) {
+    sessions.value = []
+    return
+  }
+  sessionsLoading.value = true
+  try {
+    const { sessions: list } = await fetchAuthSessions()
+    sessions.value = list
+  } catch {
+    // 设备列表属于附加信息，失败时保持当前展示，不打断其他设置
+  } finally {
+    sessionsLoading.value = false
+  }
+}
+
+// 从 UA 粗略识别平台与浏览器，够用且不依赖后端解析
+const describePlatform = (ua: string): string => {
+  if (/iPhone|iPad|iPod/.test(ua)) return 'iOS'
+  if (/Android/.test(ua)) return 'Android'
+  if (/Windows/.test(ua)) return 'Windows'
+  if (/Mac OS X|Macintosh/.test(ua)) return 'macOS'
+  if (/Linux/.test(ua)) return 'Linux'
+  return ''
+}
+
+const describeBrowser = (ua: string): string => {
+  if (!ua) return '未知设备'
+  if (/Edg\//.test(ua)) return 'Edge'
+  if (/Firefox\//.test(ua)) return 'Firefox'
+  if (/Chrome\//.test(ua)) return 'Chrome'
+  if (/Safari\//.test(ua)) return 'Safari'
+  if (/curl|okhttp|python/i.test(ua)) return '命令行客户端'
+  return '浏览器'
+}
+
+const sessionLabel = (session: AuthSession): string => {
+  const platform = describePlatform(session.userAgent)
+  const browser = describeBrowser(session.userAgent)
+  return platform ? `${platform} · ${browser}` : browser
+}
+
+const revokeSession = async (session: AuthSession) => {
+  try {
+    await ElMessageBox.confirm('确定让该设备退出登录吗？', '提示', {
+      type: 'warning',
+      confirmButtonText: '退出',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    await revokeAuthSession(session.id)
+    sessions.value = sessions.value.filter((item) => item.id !== session.id)
+    ElMessage.success('该设备已退出登录')
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '操作失败，请稍后重试')
+  }
+}
+
+const revokeOthers = async () => {
+  try {
+    await ElMessageBox.confirm('确定退出除当前设备外的所有登录设备吗？', '提示', {
+      type: 'warning',
+      confirmButtonText: '全部退出',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    const { revoked } = await revokeOtherAuthSessions()
+    sessions.value = sessions.value.filter((item) => item.current)
+    ElMessage.success(revoked ? `已退出 ${revoked} 台设备` : '没有其他登录设备')
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : '操作失败，请稍后重试')
+  }
+}
+
+// 打开资料设置时刷新设备列表，保证展示最新的登录状态
+watch(activeTab, (tab) => {
+  if (tab === 'profile') void loadSessions()
+})
 
 // ---------- 注销账户 ----------
 const deleteDialogVisible = ref(false)
@@ -733,6 +831,68 @@ const confirmDeleteAccount = async () => {
                 </el-button>
               </div>
             </div>
+          </div>
+
+          <!-- 登录设备：查看当前账号的登录设备，可退出不认识的设备 -->
+          <div class="mt-4 rounded-xl border border-line bg-canvas p-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-sm font-semibold text-ink-900">登录设备</p>
+                <p class="mt-1 text-xs leading-relaxed text-ink-500">
+                  查看该账号的登录设备；退出不认识的设备可以保护账号安全。
+                </p>
+              </div>
+              <div class="flex gap-2">
+                <el-button size="small" :loading="sessionsLoading" @click="loadSessions">
+                  刷新
+                </el-button>
+                <el-button
+                  size="small"
+                  type="danger"
+                  plain
+                  :disabled="!sessions.some((item) => !item.current)"
+                  @click="revokeOthers"
+                >
+                  退出其他设备
+                </el-button>
+              </div>
+            </div>
+
+            <ul class="mt-3 space-y-2">
+              <li
+                v-for="session in sessions"
+                :key="session.id"
+                class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2"
+              >
+                <div class="min-w-0">
+                  <p class="truncate text-sm text-ink-800">
+                    {{ sessionLabel(session) }}
+                    <span
+                      v-if="session.current"
+                      class="ml-2 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] text-accent-strong"
+                    >
+                      当前设备
+                    </span>
+                  </p>
+                  <p class="mt-0.5 text-xs text-ink-400">
+                    {{ session.ipAddress || '未知 IP' }} · 最近使用
+                    {{ formatDate(session.lastUsedAt) }}
+                  </p>
+                </div>
+                <el-button
+                  v-if="!session.current"
+                  size="small"
+                  type="danger"
+                  plain
+                  @click="revokeSession(session)"
+                >
+                  退出
+                </el-button>
+              </li>
+              <li v-if="!sessions.length" class="text-xs text-ink-400">
+                {{ sessionsLoading ? '加载中…' : '暂无其他登录设备' }}
+              </li>
+            </ul>
           </div>
 
           <!-- 危险操作：注销后数据不可恢复 -->

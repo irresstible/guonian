@@ -60,7 +60,7 @@
           <p class="mt-0.5 text-xs text-ink-500">祝福</p>
         </div>
         <div class="text-center">
-          <p class="text-xl font-semibold text-ink-900 tabular-nums">{{ album.photos.length }}</p>
+          <p class="text-xl font-semibold text-ink-900 tabular-nums">{{ album.total }}</p>
           <p class="mt-0.5 text-xs text-ink-500">照片</p>
         </div>
         <div class="text-center">
@@ -137,11 +137,7 @@
           </RouterLink>
         </div>
 
-        <SkeletonGrid
-          v-if="album.loading && !album.photos.length"
-          variant="tile"
-          :count="4"
-        />
+        <SkeletonGrid v-if="album.loading && !album.photos.length" variant="tile" :count="4" />
         <EmptyState
           v-else-if="albumFailed"
           class="mt-5"

@@ -55,6 +55,14 @@ onMounted(async () => {
   focusSharedWish()
 })
 
+// 已在祝福墙时点击通知里的新目标：路由 query 变化后重新定位
+watch(
+  () => route.query.wish,
+  () => {
+    focusSharedWish()
+  },
+)
+
 // 分享链接：?wish=id 时滚动并高亮对应祝福；目标不在当前页时自动翻页查找
 const focusSharedWish = async () => {
   const raw = route.query.wish

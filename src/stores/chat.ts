@@ -42,6 +42,8 @@ export const useChatStore = defineStore('chat', () => {
   const activeFriendId = ref<number | null>(null)
   // 按好友 id 分组存放消息
   const messages = ref<Record<number, ChatMessage[]>>({})
+  // 每个会话是否还有更早的历史消息
+  const hasMoreMap = ref<Record<number, boolean>>({})
 
   const loading = ref(false)
   let loaded = false
@@ -75,7 +77,56 @@ export const useChatStore = defineStore('chat', () => {
       replyTo: dto.replyTo ?? null,
       mentions: dto.mentions ?? [],
       read: dto.read,
+      clientId: dto.clientId ?? null,
     }
+  }
+
+  // 用 id/clientId 去重：实时回声与本地失败气泡合并成同一条消息
+  const upsertMessage = (list: ChatMessage[], message: ChatMessage): ChatMessage[] => {
+    const index = list.findIndex(
+      (item) =>
+        item.id === message.id || (!!message.clientId && item.clientId === message.clientId),
+    )
+    if (index === -1) return [...list, message]
+    const next = [...list]
+    next[index] = message
+    return next
+  }
+
+  // 本地发送失败的气泡：负 id 仅用于渲染，重试成功后由服务端消息替换
+  const failedPayloads = new Map<string, SendMessagePayload>()
+  const failedPreviews = new Map<string, string>()
+
+  const makeClientId = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
+  const toFailedMessage = (input: SendMessagePayload, clientId: string): ChatMessage => {
+    const now = new Date()
+    const preview = failedPreviews.get(clientId) ?? ''
+    return {
+      id: -Date.now() - Math.floor(Math.random() * 1000),
+      clientId,
+      status: 'failed',
+      from: 'me',
+      author: user.account || undefined,
+      content: input.sticker ?? input.content ?? '',
+      time: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+      date: dayKey(now),
+      at: now.getTime(),
+      kind: input.image ? 'image' : input.sticker ? 'sticker' : 'text',
+      // 图片失败时本地预览地址只用于展示，重试成功后释放
+      imageUrl: preview || null,
+      reactions: [],
+    }
+  }
+
+  const clearFailed = (clientId: string) => {
+    const preview = failedPreviews.get(clientId)
+    if (preview) URL.revokeObjectURL(preview)
+    failedPreviews.delete(clientId)
+    failedPayloads.delete(clientId)
   }
 
   // 应用好友概览：好友、未读数、最后一条消息
@@ -86,6 +137,7 @@ export const useChatStore = defineStore('chat', () => {
       account: item.account,
       pinned: Boolean(item.pinned),
       muted: Boolean(item.muted),
+      lastReadId: item.lastReadId ?? 0,
     }))
 
     const nextUnread: Record<number, number> = {}
@@ -107,6 +159,7 @@ export const useChatStore = defineStore('chat', () => {
     unreadMap.value = {}
     lastMessages.value = {}
     messages.value = {}
+    hasMoreMap.value = {}
     activeFriendId.value = null
     loaded = false
   }
@@ -140,13 +193,38 @@ export const useChatStore = defineStore('chat', () => {
   // 拉取某个会话的消息并标记已读
   const loadMessages = async (friendId: number) => {
     const friend = friends.value.find((item) => item.id === friendId)
-    const { messages: list } = await fetchMessages(friendId)
+    const { messages: list, hasMore } = await fetchMessages(friendId)
     messages.value = {
       ...messages.value,
       [friendId]: list.map((item) => toChatMessage(item, friend?.account)),
     }
+    hasMoreMap.value = { ...hasMoreMap.value, [friendId]: hasMore }
     await markRead(friendId)
   }
+
+  // 向前翻历史：按最早一条消息的 id 作为游标，保留当前滚动位置由页面处理
+  const loadOlder = async (friendId: number) => {
+    if (!hasMoreMap.value[friendId]) return
+    const list = messages.value[friendId] ?? []
+    const oldest = list.find((item) => item.id > 0)?.id
+    if (!oldest) return
+
+    const friend = friends.value.find((item) => item.id === friendId)
+    const { messages: older, hasMore } = await fetchMessages(friendId, { before: oldest })
+    const existing = new Set(list.map((item) => item.id))
+    const prepend = older
+      .filter((item) => !existing.has(item.id))
+      .map((item) => toChatMessage(item, friend?.account))
+
+    messages.value = {
+      ...messages.value,
+      [friendId]: [...prepend, ...list],
+    }
+    hasMoreMap.value = { ...hasMoreMap.value, [friendId]: hasMore }
+  }
+
+  // 当前会话是否还能继续向前加载
+  const hasMore = (friendId: number) => Boolean(hasMoreMap.value[friendId])
 
   // 聊天页打开期间定时刷新：更新好友概况并重拉当前会话
   // 重拉而非增量，是为了同步对方对历史消息新增/取消的表情回应
@@ -159,9 +237,20 @@ export const useChatStore = defineStore('chat', () => {
     const friend = friends.value.find((item) => item.id === friendId)
     const { messages: list } = await fetchMessages(friendId)
 
+    // 增量合并：保留已加载的更早历史与本地失败气泡，避免定时刷新把它们冲掉
+    const merged = new Map<number, ChatMessage>()
+    for (const item of messages.value[friendId] ?? []) {
+      if (item.id > 0) merged.set(item.id, item)
+    }
+    for (const item of list) {
+      const message = toChatMessage(item, friend?.account)
+      merged.set(message.id, message)
+    }
+    const failed = (messages.value[friendId] ?? []).filter((item) => item.status === 'failed')
+
     messages.value = {
       ...messages.value,
-      [friendId]: list.map((item) => toChatMessage(item, friend?.account)),
+      [friendId]: [...merged.values()].sort((a, b) => a.id - b.id).concat(failed),
     }
     await markRead(friendId)
   }
@@ -225,6 +314,12 @@ export const useChatStore = defineStore('chat', () => {
     }
     if (maxId > 0) {
       await markChatRead(friendId, maxId).catch(() => undefined)
+      // 同步本地已读位置：再次进入会话时不再重复显示未读分割线
+      friends.value = friends.value.map((friend) =>
+        friend.id === friendId
+          ? { ...friend, lastReadId: Math.max(friend.lastReadId ?? 0, maxId) }
+          : friend,
+      )
     }
   }
 
@@ -240,8 +335,8 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  // 发送消息：支持文本、图片、贴纸与引用，成功后追加到当前会话
-  const sendMessage = async (payload: SendMessagePayload | string) => {
+  // 发送消息：支持文本、图片、贴纸与引用；失败时保留本地气泡供重试
+  const sendMessage = async (payload: SendMessagePayload | string, clientId?: string) => {
     const friend = activeFriend.value
     if (!friend) return
     const input: SendMessagePayload = typeof payload === 'string' ? { content: payload } : payload
@@ -249,13 +344,42 @@ export const useChatStore = defineStore('chat', () => {
     const hasContent = Boolean((input.content ?? '').trim())
     if (!input.image && !input.sticker && !hasContent) return
 
-    const { message } = await sendChatMessage(friend.id, input)
-    const created = toChatMessage(message, friend.account)
-    messages.value = {
-      ...messages.value,
-      [friend.id]: [...(messages.value[friend.id] ?? []), created],
+    const key = clientId ?? makeClientId()
+    // 同一 clientId 重试时先清掉旧的失败气泡与预览
+    clearFailed(key)
+    const withoutFailed = (messages.value[friend.id] ?? []).filter(
+      (item) => !(item.status === 'failed' && item.clientId === key),
+    )
+    messages.value = { ...messages.value, [friend.id]: withoutFailed }
+
+    if (input.image) failedPreviews.set(key, URL.createObjectURL(input.image))
+
+    try {
+      const { message } = await sendChatMessage(friend.id, { ...input, clientId: key })
+      const created = toChatMessage(message, friend.account)
+      messages.value = {
+        ...messages.value,
+        [friend.id]: upsertMessage(messages.value[friend.id] ?? [], created),
+      }
+      lastMessages.value = { ...lastMessages.value, [friend.id]: created }
+      clearFailed(key)
+    } catch (error) {
+      failedPayloads.set(key, { ...input, clientId: key })
+      const failed = toFailedMessage(input, key)
+      messages.value = {
+        ...messages.value,
+        [friend.id]: upsertMessage(messages.value[friend.id] ?? [], failed),
+      }
+      throw error
     }
-    lastMessages.value = { ...lastMessages.value, [friend.id]: created }
+  }
+
+  // 重试失败消息：沿用原 clientId，服务端幂等返回同一条消息
+  const retryMessage = async (message: ChatMessage) => {
+    if (!message.clientId || message.status !== 'failed') return
+    const payload = failedPayloads.get(message.clientId)
+    if (!payload) return
+    await sendMessage(payload, message.clientId)
   }
 
   // 撤回消息：服务端校验本人与时限，成功后本地立即标记
@@ -461,8 +585,13 @@ export const useChatStore = defineStore('chat', () => {
       if (dto.senderId !== myId && typingPeerId.value === peerId) typingPeerId.value = null
 
       const list = messages.value[peerId]
-      if (list && !list.some((item) => item.id === created.id)) {
-        messages.value = { ...messages.value, [peerId]: [...list, created] }
+      if (list) {
+        // 用 id/clientId 合并：自己的消息可能先以失败气泡存在，实时回声到达后就地替换
+        messages.value = {
+          ...messages.value,
+          [peerId]: upsertMessage(list, created),
+        }
+        if (created.clientId) clearFailed(created.clientId)
       }
       lastMessages.value = { ...lastMessages.value, [peerId]: created }
 
@@ -523,7 +652,10 @@ export const useChatStore = defineStore('chat', () => {
     reload: load,
     refresh,
     load,
+    loadOlder,
+    hasMore,
     sendMessage,
+    retryMessage,
     revokeMessage,
     notifyTyping,
     sendNudge,

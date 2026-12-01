@@ -80,6 +80,26 @@ export const uploadAvatar = (file: Blob, filename = 'avatar.jpg'): Promise<Sessi
 export const logoutSession = (): Promise<{ ok: true }> =>
   apiRequest<{ ok: true }>('/auth/logout', { method: 'POST' })
 
+// 登录设备：只返回未过期的会话，current 标记当前浏览器
+export interface AuthSession {
+  id: string
+  current: boolean
+  userAgent: string
+  ipAddress: string
+  createdAt: string
+  lastUsedAt: string
+  expiresAt: string
+}
+
+export const fetchAuthSessions = (): Promise<{ ok: true; sessions: AuthSession[] }> =>
+  apiRequest<{ ok: true; sessions: AuthSession[] }>('/auth/sessions')
+
+export const revokeAuthSession = (id: string): Promise<{ ok: true }> =>
+  apiRequest<{ ok: true }>('/auth/sessions/revoke', { method: 'POST', body: { id } })
+
+export const revokeOtherAuthSessions = (): Promise<{ ok: true; revoked: number }> =>
+  apiRequest<{ ok: true; revoked: number }>('/auth/sessions/revoke-others', { method: 'POST' })
+
 // 注销账户：密码 + 完整账号双重确认，服务端删除账号及全部关联数据
 export const deleteAccount = (password: string, confirm: string): Promise<{ ok: true }> =>
   apiRequest<{ ok: true }>('/auth/me', {

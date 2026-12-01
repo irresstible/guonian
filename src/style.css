@@ -42,13 +42,8 @@
 /* 全站字体与底色：系统 CJK 栈，瓷灰画布 */
 body {
   font-family:
-    'PingFang SC',
-    'HarmonyOS Sans SC',
-    'Source Han Sans SC',
-    'Noto Sans SC',
-    'Microsoft YaHei UI',
-    system-ui,
-    sans-serif;
+    'PingFang SC', 'HarmonyOS Sans SC', 'Source Han Sans SC', 'Noto Sans SC', 'Microsoft YaHei UI',
+    system-ui, sans-serif;
   background-color: var(--color-canvas);
   color: var(--color-ink-900);
   -webkit-font-smoothing: antialiased;
@@ -72,4 +67,9 @@ button:not(.el-button):focus-visible {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* 通知下拉：内部自行控制内边距，去掉 Element Plus 默认留白 */
+.notification-popover.el-popover {
+  padding: 0;
 }

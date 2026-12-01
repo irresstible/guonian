@@ -37,6 +37,8 @@ export interface MessageDto {
   mentions?: number[]
   // 自己发出的消息对方是否已读
   read?: boolean
+  // 客户端幂等键
+  clientId?: string | null
 }
 
 export interface FriendOverviewDto {
@@ -46,6 +48,7 @@ export interface FriendOverviewDto {
   unread: number
   pinned?: boolean
   muted?: boolean
+  lastReadId?: number
   lastMessage: MessageDto | null
 }
 
@@ -86,13 +89,28 @@ export const fetchFriendProfile = (
 ): Promise<{ ok: true; profile: FriendProfileDto }> =>
   apiRequest<{ ok: true; profile: FriendProfileDto }>(`/friends/${friendId}/profile`)
 
+export interface FetchMessagesOptions {
+  // 增量轮询：只取该 id 之后的新消息
+  since?: number
+  // 历史分页：取该 id 之前的更早消息
+  before?: number
+}
+
 export const fetchMessages = (
   friendId: number,
-  since?: number,
-): Promise<{ ok: true; messages: MessageDto[]; peerLastReadId?: number }> =>
-  apiRequest<{ ok: true; messages: MessageDto[]; peerLastReadId?: number }>(
-    `/friends/${friendId}/messages${since && since > 0 ? `?since=${since}` : ''}`,
-  )
+  options: FetchMessagesOptions = {},
+): Promise<{ ok: true; messages: MessageDto[]; peerLastReadId?: number; hasMore: boolean }> => {
+  const params = new URLSearchParams()
+  if (options.since && options.since > 0) params.set('since', String(options.since))
+  if (options.before && options.before > 0) params.set('before', String(options.before))
+  const query = params.toString()
+  return apiRequest<{
+    ok: true
+    messages: MessageDto[]
+    peerLastReadId?: number
+    hasMore: boolean
+  }>(`/friends/${friendId}/messages${query ? `?${query}` : ''}`)
+}
 
 // 发送消息：图片走 multipart，文本/贴纸/引用走 JSON
 export interface SendMessagePayload {
@@ -100,6 +118,8 @@ export interface SendMessagePayload {
   image?: File | null
   sticker?: string
   replyToId?: number | null
+  // 客户端幂等键：弱网重试时避免重复入库
+  clientId?: string
 }
 
 export const sendChatMessage = (
@@ -112,6 +132,7 @@ export const sendChatMessage = (
     const form = new FormData()
     if (input.content) form.set('content', input.content)
     if (input.replyToId) form.set('replyToId', String(input.replyToId))
+    if (input.clientId) form.set('clientId', input.clientId)
     form.set('image', input.image, input.image.name || 'chat.webp')
     return apiRequest<{ ok: true; message: MessageDto }>(`/friends/${friendId}/messages`, {
       method: 'POST',
@@ -125,6 +146,7 @@ export const sendChatMessage = (
       content: input.content ?? '',
       sticker: input.sticker,
       replyToId: input.replyToId ?? undefined,
+      clientId: input.clientId,
     },
   })
 }

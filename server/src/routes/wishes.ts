@@ -4,6 +4,7 @@ import type { AppEnv, AuthUser } from '../lib/env'
 import { ApiError } from '../lib/errors'
 import { deleteImages, getImage, putImage } from '../lib/storage'
 import { cachedJson } from '../lib/cache'
+import { notify } from '../lib/notifications'
 import { broadcast } from '../lib/realtime'
 import { optionalAuth, requireAuth } from '../middleware/auth'
 
@@ -673,23 +674,25 @@ wishes.post('/:id/replies', requireAuth, async (c) => {
   const rawParentId = (await c.req.formData()).get('parentId')
   const parentId = rawParentId ? parseId(String(rawParentId)) : null
   let parentChecked: number | null = null
+  let parentAuthorId: number | null = null
   if (parentId) {
     const parent = await c.env.DB.prepare(
-      'SELECT wish_id FROM wish_replies WHERE id = ?',
+      'SELECT wish_id, user_id FROM wish_replies WHERE id = ?',
     )
       .bind(parentId)
-      .first<{ wish_id: number }>()
+      .first<{ wish_id: number; user_id: number }>()
     if (!parent || parent.wish_id !== wishId) {
       await deleteImages(c.env, [imageKey])
       throw new ApiError(400, 'REPLY_PARENT_INVALID', '要回复的楼层不存在或已撤回')
     }
     parentChecked = parentId
+    parentAuthorId = parent.user_id
   }
 
   // 只校验祝福存在；发布者本人也可以回复自己帖子下的回复，方便接龙互动
-  const wish = await c.env.DB.prepare('SELECT id FROM wishes WHERE id = ?')
+  const wish = await c.env.DB.prepare('SELECT id, user_id FROM wishes WHERE id = ?')
     .bind(wishId)
-    .first<{ id: number }>()
+    .first<{ id: number; user_id: number }>()
   if (!wish) {
     await deleteImages(c.env, [imageKey])
     throw new ApiError(404, 'WISH_NOT_FOUND', '祝福不存在')
@@ -716,6 +719,29 @@ wishes.post('/:id/replies', requireAuth, async (c) => {
   }
   const mentions = await resolveMentionIds(c.env.DB, userId, content)
   await saveReplyMentions(c.env.DB, row.id, mentions)
+
+  // 通知祝福作者、被回复楼层作者与被 @ 的用户；自己触发时不通知
+  const preview = content ? content.slice(0, 60) : '[图片]'
+  const recipients = new Set<number>()
+  if (wish.user_id !== userId) recipients.add(wish.user_id)
+  if (parentAuthorId && parentAuthorId !== userId) recipients.add(parentAuthorId)
+  for (const mentionId of mentions) {
+    if (mentionId !== userId) recipients.add(mentionId)
+  }
+  await Promise.all(
+    [...recipients].map((recipientId) =>
+      notify(c, {
+        userId: recipientId,
+        actorId: userId,
+        actorName: name,
+        type: mentions.includes(recipientId) ? 'wish_mention' : 'wish_reply',
+        targetType: 'wish',
+        targetId: wishId,
+        preview,
+      }),
+    ),
+  )
+
   broadcast(c, { type: 'wish', action: 'updated', actor: userId })
   return c.json(
     {
@@ -763,7 +789,7 @@ wishes.delete('/:id/replies/:replyId', requireAuth, async (c) => {
 
 // 表情回应：同一用户对同一条祝福的每种表情只能回应一次，再次请求即取消
 wishes.post('/:id/reactions', requireAuth, async (c) => {
-  const { id: userId } = c.get('user')
+  const { id: userId, account } = c.get('user')
   const wishId = parseId(c.req.param('id'))
 
   let body: unknown
@@ -777,9 +803,9 @@ wishes.post('/:id/reactions', requireAuth, async (c) => {
     throw new ApiError(400, 'VALIDATION_ERROR', '不支持的表情回应', { field: 'reaction' })
   }
 
-  const wish = await c.env.DB.prepare('SELECT id FROM wishes WHERE id = ?')
+  const wish = await c.env.DB.prepare('SELECT id, user_id FROM wishes WHERE id = ?')
     .bind(wishId)
-    .first<{ id: number }>()
+    .first<{ id: number; user_id: number }>()
   if (!wish) throw new ApiError(404, 'WISH_NOT_FOUND', '祝福不存在')
 
   const existing = await c.env.DB.prepare(
@@ -812,6 +838,19 @@ wishes.post('/:id/reactions', requireAuth, async (c) => {
     .all<{ reaction: string; total: number }>()
   const counts: Record<string, number> = {}
   for (const r of results) counts[r.reaction] = r.total
+
+  // 只在新增回应时通知作者，取消回应不打扰
+  if (reacted) {
+    await notify(c, {
+      userId: wish.user_id,
+      actorId: userId,
+      actorName: account,
+      type: 'wish_reaction',
+      targetType: 'wish',
+      targetId: wishId,
+      preview: `回应了 ${reaction}`,
+    })
+  }
 
   broadcast(c, { type: 'wish', action: 'updated', actor: userId })
   return c.json({ ok: true, reacted, reaction, counts })

@@ -64,6 +64,16 @@ interface RefreshTokenRow {
   revoked_at: string | null
 }
 
+interface SessionRow {
+  id: string
+  token_hash: string
+  user_agent: string | null
+  ip_address: string | null
+  created_at: string
+  last_used_at: string | null
+  expires_at: string
+}
+
 // 图形验证码：后端生成字符与 SVG 图片，答案只存哈希；前端只负责展示图片。
 // demoAnswer 仅在非生产环境返回，供本地自动化测试使用；生产环境不回传答案。
 auth.get('/captcha', async (c) => {
@@ -208,7 +218,7 @@ auth.post('/login', async (c) => {
 auth.post('/refresh', async (c) => {
   const rawToken = getCookie(c, REFRESH_COOKIE)
   if (!rawToken || rawToken.length > MAX_REFRESH_TOKEN_LENGTH) {
-    clearAuthCookies(c, c.env)
+    clearAuthCookies(c)
     throw new ApiError(401, 'REFRESH_INVALID', '登录已失效，请重新登录')
   }
 
@@ -222,15 +232,36 @@ auth.post('/refresh', async (c) => {
     .first<RefreshTokenRow>()
 
   if (!row || row.revoked_at !== null || Date.parse(row.expires_at) <= Date.now()) {
-    clearAuthCookies(c, c.env)
+    clearAuthCookies(c)
     throw new ApiError(401, 'REFRESH_INVALID', '登录已失效，请重新登录')
   }
 
-  await c.env.DB.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?')
-    .bind(new Date().toISOString(), row.id)
+  // 刷新时复用同一会话行并轮换令牌：设备列表里仍是一台设备，而不是每次刷新新增一台
+  const tokens = await createSessionTokens(c, row.user_id, row.account)
+  const { userAgent, ipAddress } = clientInfo(c)
+  const rotated = await c.env.DB.prepare(
+    `UPDATE refresh_tokens
+     SET token_hash = ?, expires_at = ?, user_agent = ?, ip_address = ?, last_used_at = ?
+     WHERE id = ? AND token_hash = ? AND revoked_at IS NULL`,
+  )
+    .bind(
+      tokens.tokenHash,
+      tokens.expiresAt,
+      userAgent,
+      ipAddress,
+      new Date().toISOString(),
+      row.id,
+      tokenHash,
+    )
     .run()
 
-  await issueSession(c, row.user_id, row.account)
+  // 并发刷新时旧令牌可能已被另一个请求轮换，按失效处理
+  if (rotated.meta.changes === 0) {
+    clearAuthCookies(c)
+    throw new ApiError(401, 'REFRESH_INVALID', '登录已失效，请重新登录')
+  }
+
+  setAuthCookies(c, tokens.accessToken, tokens.refreshToken)
   const user = await getPublicUser(c.env.DB, row.user_id)
   return c.json({ ok: true, user })
 })
@@ -244,8 +275,79 @@ auth.post('/logout', async (c) => {
       .bind(new Date().toISOString(), tokenHash)
       .run()
   }
-  clearAuthCookies(c, c.env)
+  clearAuthCookies(c)
   return c.json({ ok: true })
+})
+
+// 登录设备列表：只返回未吊销且未过期的会话，当前设备单独标记
+auth.get('/sessions', requireAuth, async (c) => {
+  const { id: userId } = c.get('user')
+  const currentHash = await currentSessionHash(c)
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, token_hash, user_agent, ip_address, created_at, last_used_at, expires_at
+     FROM refresh_tokens
+     WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+     ORDER BY COALESCE(last_used_at, created_at) DESC`,
+  )
+    .bind(userId, new Date().toISOString())
+    .all<SessionRow>()
+
+  // 历史上同一台设备可能重复登录留下多条记录：按 UA + IP 合并，只展示最近一条。
+  // 当前设备优先保留，保证“当前设备”标记不会因合并而丢失。
+  const deviceKey = (row: SessionRow) => `${row.user_agent ?? ''}|${row.ip_address ?? ''}`
+  const byDevice = new Map<string, SessionRow>()
+  for (const row of results) {
+    const kept = byDevice.get(deviceKey(row))
+    if (!kept || row.token_hash === currentHash) byDevice.set(deviceKey(row), row)
+  }
+
+  const sessions = [...byDevice.values()]
+    .sort((a, b) => (b.last_used_at ?? b.created_at).localeCompare(a.last_used_at ?? a.created_at))
+    .map((row) => toSessionDto(row, row.token_hash === currentHash))
+
+  return c.json({ ok: true, sessions })
+})
+
+// 退出指定设备：不能在这里退出当前设备，避免误操作把自己踢下线
+auth.post('/sessions/revoke', requireAuth, async (c) => {
+  const { id: userId } = c.get('user')
+  const body = await readJsonObject(c)
+  const sessionId = typeof body.id === 'string' ? body.id.trim() : ''
+  if (!sessionId) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '缺少会话标识', { field: 'id' })
+  }
+
+  const currentHash = await currentSessionHash(c)
+  const row = await c.env.DB.prepare(
+    'SELECT token_hash FROM refresh_tokens WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
+  )
+    .bind(sessionId, userId)
+    .first<{ token_hash: string }>()
+
+  if (!row) throw new ApiError(404, 'SESSION_NOT_FOUND', '该设备已退出登录')
+  if (row.token_hash === currentHash) {
+    throw new ApiError(400, 'SESSION_CURRENT', '不能退出当前设备，请使用退出登录')
+  }
+
+  await c.env.DB.prepare(
+    'UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
+  )
+    .bind(new Date().toISOString(), sessionId, userId)
+    .run()
+  return c.json({ ok: true })
+})
+
+// 退出其他设备：保留当前会话，其余全部吊销
+auth.post('/sessions/revoke-others', requireAuth, async (c) => {
+  const { id: userId } = c.get('user')
+  const currentHash = await currentSessionHash(c)
+  const result = await c.env.DB.prepare(
+    'UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND token_hash != ?',
+  )
+    .bind(new Date().toISOString(), userId, currentHash)
+    .run()
+  return c.json({ ok: true, revoked: result.meta.changes ?? 0 })
 })
 
 // 找回密码第一步：校验账号后下发验证码。
@@ -333,7 +435,7 @@ auth.post('/reset-password', async (c) => {
   await deleteCode(c.env, 'reset', account)
 
   // 重置后所有旧会话失效，浏览器里的 Cookie 一并清掉
-  clearAuthCookies(c, c.env)
+  clearAuthCookies(c)
   return c.json({ ok: true })
 })
 
@@ -537,6 +639,8 @@ auth.delete('/me', requireAuth, async (c) => {
     c.env.DB.prepare('DELETE FROM conversation_reads WHERE user_id = ? OR peer_id = ?')
       .bind(userId, userId),
 
+    c.env.DB.prepare('DELETE FROM chat_nudges WHERE sender_id = ? OR receiver_id = ?')
+      .bind(userId, userId),
     c.env.DB.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').bind(userId),
     c.env.DB.prepare('DELETE FROM profiles WHERE user_id = ?').bind(userId),
     c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(userId),
@@ -549,7 +653,7 @@ auth.delete('/me', requireAuth, async (c) => {
     deleteCode(c.env, 'reset', account),
   ])
 
-  clearAuthCookies(c, c.env)
+  clearAuthCookies(c)
   return c.json({ ok: true })
 })
 
@@ -612,21 +716,84 @@ auth.post('/me/avatar', requireAuth, async (c) => {
   return c.json({ ok: true, user })
 })
 
-async function issueSession(c: Context<AppEnv>, userId: number, account: string): Promise<void> {
+// 生成一对新的访问令牌与刷新令牌；刷新时用同一套逻辑轮换
+async function createSessionTokens(
+  c: Context<AppEnv>,
+  userId: number,
+  account: string,
+): Promise<{ accessToken: string; refreshToken: string; tokenHash: string; expiresAt: string }> {
   const secret = getJwtSecret(c.env)
   const accessToken = await signAccessToken({ sub: userId, account }, secret, ACCESS_TTL_SECONDS)
 
   const refreshToken = `${crypto.randomUUID()}.${randomToken(32)}`
   const tokenHash = await sha256Hex(refreshToken)
   const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000).toISOString()
+  return { accessToken, refreshToken, tokenHash, expiresAt }
+}
 
-  await c.env.DB.prepare(
-    'INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)',
+async function issueSession(c: Context<AppEnv>, userId: number, account: string): Promise<void> {
+  const tokens = await createSessionTokens(c, userId, account)
+  const { userAgent, ipAddress } = clientInfo(c)
+  const now = new Date().toISOString()
+
+  // 同一设备（UA + IP 相同）重复登录时复用最近的会话行，并吊销历史重复行，
+  // 避免每次重新登录都在设备列表里多出一条相同记录。
+  const existing = await c.env.DB.prepare(
+    `SELECT id FROM refresh_tokens
+     WHERE user_id = ? AND user_agent = ? AND ip_address = ? AND revoked_at IS NULL
+     ORDER BY COALESCE(last_used_at, created_at) DESC LIMIT 1`,
   )
-    .bind(crypto.randomUUID(), userId, tokenHash, expiresAt)
-    .run()
+    .bind(userId, userAgent, ipAddress)
+    .first<{ id: string }>()
 
-  setAuthCookies(c, c.env, accessToken, refreshToken)
+  if (existing) {
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `UPDATE refresh_tokens
+         SET token_hash = ?, expires_at = ?, last_used_at = ?
+         WHERE id = ?`,
+      ).bind(tokens.tokenHash, tokens.expiresAt, now, existing.id),
+      c.env.DB.prepare(
+        `UPDATE refresh_tokens SET revoked_at = ?
+         WHERE user_id = ? AND user_agent = ? AND ip_address = ? AND id != ? AND revoked_at IS NULL`,
+      ).bind(now, userId, userAgent, ipAddress, existing.id),
+    ])
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, user_agent, ip_address, last_used_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(crypto.randomUUID(), userId, tokens.tokenHash, tokens.expiresAt, userAgent, ipAddress, now)
+      .run()
+  }
+
+  setAuthCookies(c, tokens.accessToken, tokens.refreshToken)
+}
+
+// 设备信息：UA 与来源 IP 只用于展示登录设备，截断避免超长写入
+function clientInfo(c: Context<AppEnv>): { userAgent: string; ipAddress: string } {
+  const userAgent = (c.req.header('user-agent') ?? '').slice(0, 255)
+  const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? ''
+  const ipAddress = (c.req.header('cf-connecting-ip') ?? forwarded).slice(0, 64)
+  return { userAgent, ipAddress }
+}
+
+// 当前请求 Cookie 对应的刷新令牌哈希，用于识别“当前设备”
+async function currentSessionHash(c: Context<AppEnv>): Promise<string> {
+  const token = getCookie(c, REFRESH_COOKIE)
+  return token ? sha256Hex(token) : ''
+}
+
+function toSessionDto(row: SessionRow, current: boolean) {
+  return {
+    id: row.id,
+    current,
+    userAgent: row.user_agent ?? '',
+    ipAddress: row.ip_address ?? '',
+    createdAt: row.created_at,
+    lastUsedAt: row.last_used_at ?? row.created_at,
+    expiresAt: row.expires_at,
+  }
 }
 
 async function getPublicUser(db: D1Database, userId: number): Promise<PublicUser | null> {

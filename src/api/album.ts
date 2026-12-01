@@ -10,6 +10,8 @@ export interface PhotoDto {
   owner: string | null
   // 服务端图片地址，可直接用于 img/src 与下载
   url: string
+  // 列表缩略图：历史照片没有缩略图时为 null，回退使用 url
+  thumbUrl?: string | null
   // 喜欢数
   likeCount?: number
   // 当前登录用户是否已喜欢
@@ -28,9 +30,45 @@ export interface PhotoCommentDto {
   avatarUrl: string | null
 }
 
-// fresh 为 true 时附加时间戳，跳过边缘缓存拿最新数据（实时事件触发刷新用）
-export const fetchPhotos = (fresh = false): Promise<{ ok: true; photos: PhotoDto[] }> =>
-  apiRequest<{ ok: true; photos: PhotoDto[] }>(`/photos${fresh ? `?_rt=${Date.now()}` : ''}`)
+export interface FetchPhotosOptions {
+  // 向前翻页的游标：上一页最后一张照片 id
+  before?: number
+  // 每页数量
+  limit?: number
+  // 附加时间戳跳过边缘缓存，拿最新数据
+  fresh?: boolean
+}
+
+export const fetchPhotos = (
+  options: FetchPhotosOptions = {},
+): Promise<{
+  ok: true
+  photos: PhotoDto[]
+  hasMore: boolean
+  total: number
+  nextCursor: number | null
+}> => {
+  const params = new URLSearchParams()
+  if (options.before) params.set('before', String(options.before))
+  if (options.limit) params.set('limit', String(options.limit))
+  if (options.fresh) params.set('_rt', String(Date.now()))
+  const query = params.toString()
+  return apiRequest<{
+    ok: true
+    photos: PhotoDto[]
+    hasMore: boolean
+    total: number
+    nextCursor: number | null
+  }>(`/photos${query ? `?${query}` : ''}`)
+}
+
+// 我的照片：用户中心使用，服务端返回当前账号上传的照片
+export const fetchMyPhotos = (): Promise<{ ok: true; photos: PhotoDto[]; total: number }> =>
+  apiRequest<{ ok: true; photos: PhotoDto[]; total: number }>('/photos/mine')
+
+// 单张照片：通知/搜索深链回跳到相册时按 id 拉取目标照片
+export const fetchPhoto = (id: number): Promise<{ ok: true; photo: PhotoDto }> =>
+  apiRequest<{ ok: true; photo: PhotoDto }>(`/photos/${id}`)
 
 // 带上传进度的照片上传：使用 XHR 才能拿到 progress 事件；401 时先刷新会话再重试一次
 export const uploadPhotoWithProgress = (
@@ -38,12 +76,14 @@ export const uploadPhotoWithProgress = (
   description: string,
   filename = 'photo.webp',
   onProgress?: (percent: number) => void,
+  thumbnail?: Blob,
 ): Promise<{ ok: true; photo: PhotoDto }> =>
   new Promise((resolve, reject) => {
     const send = (retried: boolean) => {
       const form = new FormData()
       form.append('file', file, filename)
       form.append('description', description)
+      if (thumbnail) form.append('thumb', thumbnail, 'thumb.webp')
 
       const xhr = new XMLHttpRequest()
       xhr.open('POST', '/api/v1/photos')
@@ -118,8 +158,5 @@ export const createPhotoComment = (
   })
 
 // 删除评论：仅评论作者本人可删
-export const deletePhotoComment = (
-  photoId: number,
-  commentId: number,
-): Promise<{ ok: true }> =>
+export const deletePhotoComment = (photoId: number, commentId: number): Promise<{ ok: true }> =>
   apiRequest<{ ok: true }>(`/photos/${photoId}/comments/${commentId}`, { method: 'DELETE' })

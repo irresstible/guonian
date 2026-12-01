@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { AppEnv } from '../lib/env'
 import { ApiError } from '../lib/errors'
+import { notify } from '../lib/notifications'
 import { broadcast } from '../lib/realtime'
 import { deleteImages, getImage, putImage } from '../lib/storage'
 import { requireAuth } from '../middleware/auth'
@@ -13,6 +14,8 @@ const MAX_MESSAGE_LENGTH = 500
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024
 // 撤回时限：本人消息发出后 2 分钟内可撤回
 const REVOKE_WINDOW_MS = 2 * 60 * 1000
+// 拍一拍冷却：同一对好友 30 秒内只能拍一次
+const NUDGE_COOLDOWN_MS = 30 * 1000
 const SEARCH_LIMIT = 50
 const MAX_REPLY_PREVIEW = 80
 // 可用的消息回应，与前端保持一致
@@ -34,6 +37,7 @@ interface FriendRow {
   unread: number
   pinned: number
   muted: number
+  last_read_id: number
   last_id: number | null
   last_sender_id: number | null
   last_receiver_id: number | null
@@ -55,6 +59,7 @@ interface MessageRow {
   image_key: string | null
   image_mime: string | null
   kind: string
+  client_id?: string | null
 }
 
 interface RequestRow {
@@ -88,6 +93,7 @@ chat.get('/friends', requireAuth, async (c) => {
     `SELECT f.friend_id AS id, u.account,
             COALESCE(p.nickname, u.account) AS name,
             f.pinned, f.muted,
+            COALESCE(r.last_read_message_id, 0) AS last_read_id,
             (SELECT COUNT(*) FROM messages x
              WHERE x.sender_id = f.friend_id AND x.receiver_id = f.user_id
                AND x.id > COALESCE(r.last_read_message_id, 0)) AS unread,
@@ -124,6 +130,7 @@ chat.get('/friends', requireAuth, async (c) => {
     unread: row.unread ?? 0,
     pinned: Boolean(row.pinned),
     muted: Boolean(row.muted),
+    lastReadId: row.last_read_id ?? 0,
     lastMessage:
       row.last_id === null
         ? null
@@ -255,7 +262,7 @@ chat.delete('/friends/:friendId', requireAuth, async (c) => {
   return c.json({ ok: true })
 })
 
-// 会话消息：默认返回最近 200 条；带 since 时只返回该 id 之后的新消息（增量轮询）
+// 会话消息：默认返回最近 200 条；since 用于增量轮询，before 用于向前翻历史
 chat.get('/friends/:friendId/messages', requireAuth, async (c) => {
   const { id: userId } = c.get('user')
   const friendId = parseId(c.req.param('friendId'))
@@ -266,33 +273,58 @@ chat.get('/friends/:friendId/messages', requireAuth, async (c) => {
 
   const sinceParam = Number(c.req.query('since'))
   const since = Number.isInteger(sinceParam) && sinceParam >= 0 ? sinceParam : null
+  const beforeParam = Number(c.req.query('before'))
+  const before = Number.isInteger(beforeParam) && beforeParam > 0 ? beforeParam : null
 
-  const { results } =
-    since === null
-      ? await c.env.DB.prepare(
-          `SELECT id, sender_id, receiver_id, content, created_at,
-                  reply_to_id, revoked_at, image_key, image_mime, kind
-           FROM (
-             SELECT id, sender_id, receiver_id, content, created_at,
-                    reply_to_id, revoked_at, image_key, image_mime, kind
-             FROM messages
-             WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
-             ORDER BY id DESC LIMIT 200
-           ) ORDER BY id ASC`,
-        )
-          .bind(userId, friendId, friendId, userId)
-          .all<MessageRow>()
-      : await c.env.DB.prepare(
-          `SELECT id, sender_id, receiver_id, content, created_at,
-                  reply_to_id, revoked_at, image_key, image_mime, kind
-           FROM messages
-           WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
-             AND id > ?
-           ORDER BY id ASC
-           LIMIT 200`,
-        )
-          .bind(userId, friendId, friendId, userId, since)
-          .all<MessageRow>()
+  const HISTORY_PAGE_SIZE = 30
+  let results: MessageRow[] = []
+  let hasMore = false
+
+  if (before !== null) {
+    // 多取一条判断是否还有更早消息，再反转为正序返回
+    const page = await c.env.DB.prepare(
+      `SELECT id, sender_id, receiver_id, content, created_at,
+              reply_to_id, revoked_at, image_key, image_mime, kind, client_id
+       FROM messages
+       WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
+         AND id < ?
+       ORDER BY id DESC
+       LIMIT ?`,
+    )
+      .bind(userId, friendId, friendId, userId, before, HISTORY_PAGE_SIZE + 1)
+      .all<MessageRow>()
+    hasMore = page.results.length > HISTORY_PAGE_SIZE
+    results = page.results.slice(0, HISTORY_PAGE_SIZE).reverse()
+  } else if (since === null) {
+    const page = await c.env.DB.prepare(
+      `SELECT id, sender_id, receiver_id, content, created_at,
+              reply_to_id, revoked_at, image_key, image_mime, kind, client_id
+       FROM (
+         SELECT id, sender_id, receiver_id, content, created_at,
+                reply_to_id, revoked_at, image_key, image_mime, kind, client_id
+         FROM messages
+         WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+         ORDER BY id DESC LIMIT 200
+       ) ORDER BY id ASC`,
+    )
+      .bind(userId, friendId, friendId, userId)
+      .all<MessageRow>()
+    results = page.results
+    hasMore = results.length === 200
+  } else {
+    const page = await c.env.DB.prepare(
+      `SELECT id, sender_id, receiver_id, content, created_at,
+              reply_to_id, revoked_at, image_key, image_mime, kind, client_id
+       FROM messages
+       WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
+         AND id > ?
+       ORDER BY id ASC
+       LIMIT 200`,
+    )
+      .bind(userId, friendId, friendId, userId, since)
+      .all<MessageRow>()
+    results = page.results
+  }
 
   const messageIds = results.map((row) => row.id)
   const reactionMap = await loadReactions(c.env.DB, messageIds, userId)
@@ -306,6 +338,7 @@ chat.get('/friends/:friendId/messages', requireAuth, async (c) => {
   return c.json({
     ok: true,
     peerLastReadId,
+    hasMore,
     messages: results.map((row) =>
       toMessageDto(row, {
         reactions: reactionMap.get(row.id) ?? [],
@@ -328,6 +361,24 @@ chat.post('/friends/:friendId/messages', requireAuth, async (c) => {
   }
 
   const input = await readMessageInput(c)
+
+  // 幂等：同一 clientId 已经入库时直接返回原消息，避免重试产生重复
+  if (input.clientId) {
+    const existing = await c.env.DB.prepare(
+      `SELECT id, sender_id, receiver_id, content, created_at,
+              reply_to_id, revoked_at, image_key, image_mime, kind, client_id
+       FROM messages WHERE sender_id = ? AND client_id = ?`,
+    )
+      .bind(userId, input.clientId)
+      .first<MessageRow>()
+    if (existing) {
+      return c.json({
+        ok: true,
+        message: toMessageDto(existing, { viewerId: userId }),
+        senderAccount: account,
+      })
+    }
+  }
 
   // 引用目标必须属于当前会话，否则拒绝发送
   if (input.replyToId !== null) {
@@ -363,12 +414,21 @@ chat.post('/friends/:friendId/messages', requireAuth, async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `INSERT INTO messages (sender_id, receiver_id, content, reply_to_id, image_key, image_mime, kind)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO messages (sender_id, receiver_id, content, reply_to_id, image_key, image_mime, kind, client_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      RETURNING id, sender_id, receiver_id, content, created_at,
-               reply_to_id, revoked_at, image_key, image_mime, kind`,
+               reply_to_id, revoked_at, image_key, image_mime, kind, client_id`,
   )
-    .bind(userId, friendId, input.content, input.replyToId, imageKey, imageMime, input.kind)
+    .bind(
+      userId,
+      friendId,
+      input.content,
+      input.replyToId,
+      imageKey,
+      imageMime,
+      input.kind,
+      input.clientId,
+    )
     .first<MessageRow>()
 
   if (!row) {
@@ -658,13 +718,35 @@ chat.post('/friends/:friendId/typing', requireAuth, async (c) => {
   return c.json({ ok: true })
 })
 
-// 拍一拍：纯实时事件，不存储；接收端做震动与气泡动效
+// 拍一拍：实时事件不落库，但冷却时间持久化到 D1，跨 Worker 实例同样生效
 chat.post('/friends/:friendId/nudge', requireAuth, async (c) => {
   const { id: userId } = c.get('user')
   const friendId = parseId(c.req.param('friendId'))
 
   if (!(await findFriendship(c.env.DB, userId, friendId))) {
     throw new ApiError(403, 'NOT_FRIENDS', '对方不是你的好友')
+  }
+
+  // 原子更新最近一次拍一拍时间：条件不满足说明仍在冷却期
+  const now = Date.now()
+  const result = await c.env.DB.prepare(
+    `INSERT INTO chat_nudges (sender_id, receiver_id, last_at) VALUES (?, ?, ?)
+     ON CONFLICT(sender_id, receiver_id) DO UPDATE SET last_at = excluded.last_at
+     WHERE chat_nudges.last_at <= ?`,
+  )
+    .bind(userId, friendId, now, now - NUDGE_COOLDOWN_MS)
+    .run()
+
+  if (result.meta.changes === 0) {
+    const previous = await c.env.DB.prepare(
+      'SELECT last_at FROM chat_nudges WHERE sender_id = ? AND receiver_id = ?',
+    )
+      .bind(userId, friendId)
+      .first<{ last_at: number }>()
+    const wait = previous ? Math.max(1, Math.ceil((NUDGE_COOLDOWN_MS - (now - previous.last_at)) / 1000)) : 1
+    throw new ApiError(429, 'NUDGE_TOO_FREQUENT', `拍一拍太频繁，请 ${wait} 秒后再试`, {
+      retryAfterSeconds: wait,
+    })
   }
 
   broadcast(c, {
@@ -728,6 +810,7 @@ chat.post('/friend-requests', requireAuth, async (c) => {
   }
 
   try {
+    const fromName = await getNickname(c.env.DB, userId, c.get('user').account)
     const row = await c.env.DB.prepare(
       `INSERT INTO friend_requests (from_user_id, to_user_id)
        VALUES (?, ?)
@@ -737,6 +820,15 @@ chat.post('/friend-requests', requireAuth, async (c) => {
       .first<{ id: number; from_user_id: number; to_user_id: number; created_at: string }>()
 
     if (!row) throw new ApiError(500, 'INTERNAL', '好友申请发送失败')
+    await notify(c, {
+      userId: user.id,
+      actorId: userId,
+      actorName: fromName,
+      type: 'friend_request',
+      targetType: 'friend_request',
+      targetId: row.id,
+      preview: '请求添加你为好友',
+    })
     broadcast(c, { type: 'friend', action: 'created', actor: userId, userIds: [user.id] })
     return c.json(
       {
@@ -744,7 +836,7 @@ chat.post('/friend-requests', requireAuth, async (c) => {
         request: {
           id: row.id,
           from: c.get('user').account,
-          fromName: await getNickname(c.env.DB, userId, c.get('user').account),
+          fromName,
           to: user.account,
           time: row.created_at,
         },
@@ -795,6 +887,17 @@ chat.post('/friend-requests/:id/accept', requireAuth, async (c) => {
   )
     .bind(request.from_user_id)
     .first<{ id: number; account: string; name: string }>()
+
+  const actorName = await getNickname(c.env.DB, userId, c.get('user').account)
+  await notify(c, {
+    userId: request.from_user_id,
+    actorId: userId,
+    actorName,
+    type: 'friend_accept',
+    targetType: 'friend',
+    targetId: userId,
+    preview: '同意了你的好友申请',
+  })
 
   broadcast(c, {
     type: 'friend',
@@ -864,6 +967,7 @@ function toMessageDto(row: MessageRow, extra: MessageExtra = {}) {
     replyTo: extra.replyTo ?? null,
     mentions: extra.mentions ?? [],
     reactions: extra.reactions ?? [],
+    clientId: row.client_id ?? null,
     // 只给自己的消息计算对方是否已读
     read:
       extra.viewerId !== undefined && row.sender_id === extra.viewerId
@@ -978,6 +1082,8 @@ interface MessageInput {
   content: string
   replyToId: number | null
   image: File | null
+  // 客户端幂等键：同一 clientId 重复提交时复用已入库消息
+  clientId: string | null
 }
 
 // 兼容 JSON 与 multipart：图片/贴纸走表单，纯文本走 JSON
@@ -993,6 +1099,7 @@ async function readMessageInput(c: Context<AppEnv>): Promise<MessageInput> {
     }
 
     const replyToId = parseOptionalId(form.get('replyToId'))
+    const clientId = parseClientId(form.get('clientId'))
     const file = form.get('image')
     if (file instanceof File && file.size > 0) {
       if (file.size > MAX_IMAGE_BYTES) {
@@ -1006,27 +1113,28 @@ async function readMessageInput(c: Context<AppEnv>): Promise<MessageInput> {
       if (content.length > MAX_MESSAGE_LENGTH) {
         throw new ApiError(400, 'VALIDATION_ERROR', `消息不能超过 ${MAX_MESSAGE_LENGTH} 个字符`)
       }
-      return { kind: 'image', content, replyToId, image: file }
+      return { kind: 'image', content, replyToId, image: file, clientId }
     }
 
     const sticker = form.get('sticker')
     if (typeof sticker === 'string' && sticker.trim()) {
-      return toStickerInput(sticker.trim(), replyToId)
+      return toStickerInput(sticker.trim(), replyToId, clientId)
     }
 
     const rawContent = form.get('content')
-    return toTextInput(typeof rawContent === 'string' ? rawContent : '', replyToId)
+    return toTextInput(typeof rawContent === 'string' ? rawContent : '', replyToId, clientId)
   }
 
   const body = await readJson(c)
   const replyToId = parseOptionalId(body.replyToId)
+  const clientId = parseClientId(body.clientId)
   if (typeof body.sticker === 'string' && body.sticker.trim()) {
-    return toStickerInput(body.sticker.trim(), replyToId)
+    return toStickerInput(body.sticker.trim(), replyToId, clientId)
   }
-  return toTextInput(typeof body.content === 'string' ? body.content : '', replyToId)
+  return toTextInput(typeof body.content === 'string' ? body.content : '', replyToId, clientId)
 }
 
-function toTextInput(raw: string, replyToId: number | null): MessageInput {
+function toTextInput(raw: string, replyToId: number | null, clientId: string | null): MessageInput {
   const content = raw.trim()
   if (!content) {
     throw new ApiError(400, 'VALIDATION_ERROR', '消息内容不能为空', { field: 'content' })
@@ -1036,14 +1144,29 @@ function toTextInput(raw: string, replyToId: number | null): MessageInput {
       field: 'content',
     })
   }
-  return { kind: 'text', content, replyToId, image: null }
+  return { kind: 'text', content, replyToId, image: null, clientId }
 }
 
-function toStickerInput(sticker: string, replyToId: number | null): MessageInput {
+function toStickerInput(
+  sticker: string,
+  replyToId: number | null,
+  clientId: string | null,
+): MessageInput {
   if (!STICKERS.includes(sticker)) {
     throw new ApiError(400, 'VALIDATION_ERROR', '该贴纸暂不支持', { field: 'sticker' })
   }
-  return { kind: 'sticker', content: sticker, replyToId, image: null }
+  return { kind: 'sticker', content: sticker, replyToId, image: null, clientId }
+}
+
+// clientId 由前端生成，限制长度避免被当作大字段滥用
+function parseClientId(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (trimmed.length > 64) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '消息标识不合法', { field: 'clientId' })
+  }
+  return trimmed
 }
 
 function parseOptionalId(value: unknown): number | null {

@@ -45,6 +45,8 @@ export interface AlbumPhoto {
   id: number
   // 图片地址：服务端返回的受控访问地址
   url: string
+  // 列表缩略图：为空时使用原图
+  thumbUrl?: string
   description: string
   createdAt: string
   // 上传者账号：只有本人能编辑/删除；历史数据和演示照片没有该字段
@@ -77,6 +79,8 @@ export interface Friend {
   pinned?: boolean
   // 会话免打扰：仅影响本人
   muted?: boolean
+  // 自己在该会话里最后读到哪条消息：用于会话内未读分割线
+  lastReadId?: number
 }
 
 // 消息表情回应
@@ -126,6 +130,10 @@ export interface ChatMessage {
   mentions?: number[]
   // 自己发出的消息对方是否已读
   read?: boolean
+  // 客户端幂等键：重试与实时回声去重用
+  clientId?: string | null
+  // 本地发送失败状态：仅存在于当前页面，服务端不会返回
+  status?: 'failed'
 }
 
 // 用户个人资料

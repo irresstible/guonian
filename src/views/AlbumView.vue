@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+// 路由：通知/搜索通过 ?photo=id 深链定位到具体照片
+import { useRoute, useRouter } from 'vue-router'
 // ElMessage：轻提示；ElMessageBox：删除前二次确认
 import { ElMessage, ElMessageBox } from 'element-plus'
 // UploadFile：el-upload 回调参数类型
@@ -22,42 +24,60 @@ import SkeletonGrid from '@/components/common/SkeletonGrid.vue'
 
 const user = useUserStore()
 const album = useAlbumStore()
+const route = useRoute()
+const router = useRouter()
 
-// 相册分页：按页切片展示，用户中心「我的相册」仍使用完整列表
-// 上传入口已上移到工具行，网格为纯照片，每页固定 12 张
-const PHOTO_PAGE_SIZE = 12
-const page = ref(1)
-
-const pagedPhotos = computed(() => {
-  const start = (page.value - 1) * PHOTO_PAGE_SIZE
-  return album.photos.slice(start, start + PHOTO_PAGE_SIZE)
-})
-
-// 删除或迁移后页数变少时回退到最后一页
-watch(
-  () => album.photos.length,
-  (total) => {
-    const maxPage = Math.max(1, Math.ceil(total / PHOTO_PAGE_SIZE))
-    if (page.value > maxPage) page.value = maxPage
-  },
-)
-
-// 翻页后回到顶部，先看到新一页的照片
-const scrollToTop = () => {
-  window.scrollTo({ top: 0, behavior: 'smooth' })
-}
-
-// 进入页面拉取服务端照片（游客也可浏览），登录后顺带迁移旧版本地照片
-// 加载失败：网格区展示可重试空态
+// 相册列表由服务端分页：每页 24 张，滚动到底部附近或点击按钮继续加载
 const loadFailed = ref(false)
+const scrollToTop = () => window.scrollTo({ top: 0, behavior: 'smooth' })
 const retryLoad = async () => {
   loadFailed.value = false
   try {
-    await album.load()
+    await album.load(true)
   } catch {
     loadFailed.value = true
   }
 }
+
+// 灯箱预览：当前打开的照片
+const lightboxVisible = ref(false)
+const lightboxId = ref<number | null>(null)
+
+// 打开灯箱
+const openLightbox = (photo: AlbumPhoto) => {
+  lightboxId.value = photo.id
+  lightboxVisible.value = true
+}
+
+// 深链定位：读取 ?photo=id，目标不在已加载分页时按 id 拉取后打开灯箱
+const openDeepLinkedPhoto = async () => {
+  const raw = route.query.photo
+  if (typeof raw !== 'string' || !raw) return
+  const id = Number(raw)
+  if (!Number.isInteger(id) || id <= 0) return
+  try {
+    const photo = await album.ensurePhoto(id)
+    openLightbox(photo)
+  } catch {
+    ElMessage.warning('照片不存在或已被删除')
+    void router.replace({ path: '/album' })
+  }
+}
+
+// 同一页面内再次点击通知深链时重新定位
+watch(
+  () => route.query.photo,
+  (value) => {
+    if (value) void openDeepLinkedPhoto()
+  },
+)
+
+// 关闭灯箱时清掉 query，避免刷新后再次自动弹出
+watch(lightboxVisible, (visible) => {
+  if (!visible && route.query.photo) {
+    void router.replace({ path: '/album' })
+  }
+})
 
 onMounted(async () => {
   try {
@@ -72,22 +92,14 @@ onMounted(async () => {
   } else if (result?.failed) {
     ElMessage.warning(`有 ${result.failed} 张本地照片迁移失败，下次进入会重试`)
   }
-})
 
-// 灯箱预览：当前打开的照片
-const lightboxVisible = ref(false)
-const lightboxId = ref<number | null>(null)
+  await openDeepLinkedPhoto()
+})
 
 // 编辑描述弹窗
 const editVisible = ref(false)
 const editingId = ref<number | null>(null)
 const editingDescription = ref('')
-
-// 打开灯箱
-const openLightbox = (photo: AlbumPhoto) => {
-  lightboxId.value = photo.id
-  lightboxVisible.value = true
-}
 
 // 上传队列：多选时串行压缩上传，进度条跟随当前文件
 const uploadQueue: File[] = []
@@ -109,12 +121,19 @@ const pump = async () => {
         ElMessage.warning(`「${raw.name}」压缩后仍然过大，已跳过`)
         continue
       }
+      // 列表缩略图：最长边 640px，明显降低相册首屏流量
+      const thumb = await compressImageToBlob(raw, { maxEdge: 640, quality: 0.7 })
       // 默认用文件名（去掉扩展名）作为描述；上传者由服务端记录
-      await album.addPhoto(blob, raw.name.replace(/\.[^.]+$/, ''), 'photo.webp', (percent) => {
-        uploadProgress.value = percent
-      })
-      // 新照片插到列表最前，回到第一页让用户立即看到
-      page.value = 1
+      await album.addPhoto(
+        blob,
+        raw.name.replace(/\.[^.]+$/, ''),
+        'photo.webp',
+        (percent) => {
+          uploadProgress.value = percent
+        },
+        thumb,
+      )
+      scrollToTop()
       uploaded += 1
     }
   } catch (error) {
@@ -224,7 +243,7 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
   <PageShell title="相册" subtitle="记录瞬间，点开照片可查看大图">
     <!-- 工具行右侧：照片总数 + 上传入口 -->
     <template #actions>
-      <span class="text-sm text-ink-400 tabular-nums">共 {{ album.photos.length }} 张</span>
+      <span class="text-sm text-ink-400 tabular-nums">共 {{ album.total }} 张</span>
       <el-upload
         v-if="user.isLoggedIn"
         action="#"
@@ -271,7 +290,7 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
     <PhotoGrid
       v-else-if="album.photos.length"
       class="mt-8"
-      :photos="pagedPhotos"
+      :photos="album.photos"
       @open="openLightbox"
       @edit="openEdit"
       @remove="removePhoto"
@@ -297,16 +316,11 @@ const downloadPhoto = async (photo: AlbumPhoto) => {
       </RouterLink>
     </EmptyState>
 
-    <!-- 分页：超过一页时显示，翻页后回到顶部 -->
-    <div v-if="album.photos.length > PHOTO_PAGE_SIZE" class="mt-8 flex justify-center">
-      <el-pagination
-        v-model:current-page="page"
-        background
-        layout="prev, pager, next"
-        :page-size="PHOTO_PAGE_SIZE"
-        :total="album.photos.length"
-        @current-change="scrollToTop"
-      />
+    <!-- 服务端分页：还有下一页时显示加载入口 -->
+    <div v-if="album.hasMore" class="mt-8 flex justify-center">
+      <el-button :loading="album.loadingMore" @click="album.loadMore()">
+        {{ album.loadingMore ? '加载中…' : '加载更多照片' }}
+      </el-button>
     </div>
 
     <!-- 大图预览 -->
