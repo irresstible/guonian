@@ -6,6 +6,23 @@ const API_PREFIX = '/api/v1'
 // 401 续期白名单：命中这些路径直接抛错，交由登录页处理
 const NO_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout']
 
+// 跨境链路容易被重置：只重试安全请求与幂等写接口，避免重复提交业务数据。
+// 聊天消息带 clientId、已读与登录/登出均可安全重放；注册、发祝福等不重试。
+const RETRYABLE_WRITE_PATHS = [
+  '/auth/login',
+  '/auth/logout',
+  '/auth/refresh',
+  '/notifications/read',
+  '/chat/messages',
+]
+const MAX_RETRIES = 2
+const RETRY_DELAYS = [300, 900]
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// 网络层失败（如连接被重置）与 5xx 才值得重试，4xx 直接交给调用方处理
+const isRetryableStatus = (status: number) => status >= 500 && status <= 599
+
 // 业务错误对象：保留 HTTP 状态、后端错误码与附加信息，供页面按需分支
 export class ApiRequestError extends Error {
   readonly status: number
@@ -27,15 +44,49 @@ interface RequestOptions {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const response = await send(path, options)
+  const method = options.method ?? 'GET'
+  const retryable = method === 'GET' || RETRYABLE_WRITE_PATHS.includes(path)
+  const response = await sendWithRetry(path, options, retryable)
 
   // 访问令牌过期时尝试用刷新令牌续期，成功后原请求重放一次
   if (response.status === 401 && !NO_REFRESH_PATHS.includes(path)) {
     const refreshed = await refreshSession()
-    if (refreshed) return parseResponse<T>(await send(path, options))
+    if (refreshed) return parseResponse<T>(await sendWithRetry(path, options, retryable))
   }
 
   return parseResponse<T>(response)
+}
+
+// 带退避的重试：仅对可安全重放的请求生效，离线时不做无意义等待
+async function sendWithRetry(
+  path: string,
+  options: RequestOptions,
+  retryable: boolean,
+): Promise<Response> {
+  const canRetry = retryable && (typeof navigator === 'undefined' || navigator.onLine !== false)
+  const maxRetries = canRetry ? MAX_RETRIES : 0
+
+  let lastError: unknown = null
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (attempt > 0) await sleep(RETRY_DELAYS[attempt - 1] ?? 1500)
+    try {
+      const response = await send(path, options)
+      if (attempt === maxRetries || !isRetryableStatus(response.status)) return response
+      // 丢弃本次响应体，避免连接悬挂后再重试
+      try {
+        await response.body?.cancel()
+      } catch {
+        // 取消失败不影响后续重试
+      }
+    } catch (error) {
+      if (attempt === maxRetries) throw error
+      lastError = error
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new ApiRequestError(0, 'NETWORK_ERROR', '网络连接异常，请稍后重试')
 }
 
 async function send(path: string, options: RequestOptions): Promise<Response> {
@@ -57,7 +108,7 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
             : JSON.stringify(options.body),
     })
   } catch {
-    throw new ApiRequestError(0, 'NETWORK_ERROR', '无法连接服务器，请确认后端已启动')
+    throw new ApiRequestError(0, 'NETWORK_ERROR', '网络连接被重置，请检查网络后重试')
   }
 }
 

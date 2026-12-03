@@ -51,8 +51,10 @@ const scheduleReconnect = () => {
   if (!started) return
   const delay = Math.min(1000 * 2 ** retry, 30_000)
   retry += 1
+  // 加 30% 抖动：网络恢复时避免大量客户端同时重连造成二次拥塞
+  const jittered = Math.round(delay * (0.85 + Math.random() * 0.3))
   window.clearTimeout(reconnectTimer)
-  reconnectTimer = window.setTimeout(connect, delay)
+  reconnectTimer = window.setTimeout(connect, jittered)
 }
 
 function connect() {

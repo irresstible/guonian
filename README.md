@@ -240,6 +240,8 @@ npx wrangler secret put TURNSTILE_SECRET_KEY
 | 通知   | `GET /notifications`；`POST /notifications/read`                                                                 |
 | 搜索   | `GET /search?q=`                                                                                                 |
 
+- 网络容错：GET 与幂等写接口（登录/登出/刷新、已读、聊天发送）遇到连接重置或 5xx 时自动重试 2 次，退避 300ms / 900ms；其他写请求不自动重试，避免重复提交。
+- 实时重连：WebSocket 断线后指数退避重连，并附加 30% 随机抖动，避免网络恢复时集中重连。
 - 照片深链：相册页读取 `?photo=<id>`，目标不在已加载分页时调用 `GET /photos/:id` 补齐后打开灯箱。
 - 拍一拍：`POST /chat/friends/:friendId/nudge` 有 30 秒冷却，超限返回 `429 NUDGE_TOO_FREQUENT`。
 - 通知：同目标互动在窗口期内合并为一条，`count` 表示合并次数，实时事件使用 `created` / `updated` 区分新增与聚合更新。
