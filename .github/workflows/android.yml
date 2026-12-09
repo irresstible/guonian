@@ -1,0 +1,55 @@
+# 安卓 APK 云端构建：本机无需 Android SDK
+# 产物：assembleDebug APK，作为 Actions artifact 供下载安装（保留 30 天）
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [news]
+    paths:
+      - 'apps/frontend/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/android.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # Capacitor 需要 @capacitor/android 位于 frontend 的 node_modules，Gradle 按相对路径引用
+      - name: Install frontend deps
+        run: pnpm install --frozen-lockfile --filter @newyears/frontend
+
+      - name: Build web assets
+        run: pnpm --filter @newyears/frontend build
+
+      - name: Sync web assets into android project
+        run: pnpm --filter @newyears/frontend exec cap sync android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Assemble debug APK
+        working-directory: apps/frontend/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: newyears-debug-apk
+          path: apps/frontend/android/app/build/outputs/apk/debug/*.apk
+          retention-days: 30
+          if-no-files-found: error
