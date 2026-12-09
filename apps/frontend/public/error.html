@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>连接不上了 · 一起过新年</title>
+    <style>
+      :root { color-scheme: light; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #f6f5f2;
+        color: #2f2b28;
+        font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      main { text-align: center; padding: 24px; }
+      .lantern { font-size: 44px; line-height: 1; }
+      h1 { font-size: 18px; font-weight: 600; margin: 14px 0 8px; }
+      p { font-size: 14px; color: #8a827b; margin: 0 0 22px; line-height: 1.7; }
+      button {
+        appearance: none;
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 30px;
+        background: #b04435;
+        color: #fff;
+        font-size: 15px;
+        cursor: pointer;
+      }
+      button:active { background: #8f3327; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="lantern">🏮</div>
+      <h1>连接不上了</h1>
+      <p>网络似乎不太顺畅，请检查网络设置后重试。<br />要是长时间无法恢复，也可以稍后再打开。</p>
+      <button id="retry">重新连接</button>
+    </main>
+    <script>
+      // 壳模式固定入口：重试回到线上站点根路径（主机与应用一致，不会跳出 WebView）
+      document.getElementById('retry').addEventListener('click', function () {
+        location.href = 'https://newyear.dkw.ccwu.cc/'
+      })
+    </script>
+  </body>
+</html>
