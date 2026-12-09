@@ -1,5 +1,7 @@
 # NewYears
 
+> **版本关系**：本分支（`news`）是当前设计与开发主线；另一版设计（Vue3 + JS 双后端）存档于 [`legacy/old-design`](https://github.com/irresstible/guonian/tree/legacy/old-design)（tag `v1.0.0`）。两版历史独立、并行维护，互不合并。
+
 新年主题轻量社交应用（祝福墙 / 相册 / 实时聊天 / 通知），monorepo，`apps/` 下按应用拆分，每个应用各有独立 README。
 
 | 目录 | 内容 | 技术栈 | 包名 |
