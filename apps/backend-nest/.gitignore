@@ -1,0 +1,10 @@
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 运行时数据：本地 SQLite、上传图片、JWT 密钥
+data/
+
+# 日志
+*.log
