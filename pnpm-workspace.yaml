@@ -1,0 +1,10 @@
+# pnpm workspace：仅收录三个 Node/Vite 应用；
+# apps/backend-workers（Cloudflare 版）保持独立安装与独立 lockfile。
+packages:
+  - apps/frontend
+  - apps/backend-express
+  - apps/backend-nest
+
+allowBuilds:
+  esbuild: true
+  workerd: true
